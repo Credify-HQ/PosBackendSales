@@ -27,7 +27,7 @@ class AccessProfileService
     }
 
     /**
-     * @return array{business: Business, is_owner: bool, branches: Collection<int, mixed>, roles: Collection<int, mixed>}
+     * @return array{business: Business, is_owner: bool, branches: Collection<int, mixed>, roles: Collection<int, mixed>, direct_permissions: Collection<int, string>}
      */
     public function forBusiness(User $user, Business $business): array
     {
@@ -59,6 +59,13 @@ class AccessProfileService
                     'permissions' => $role->permissions->pluck('name')->values(),
                 ])
                 ->values(),
+            // Given to the person themselves rather than through a role. Counts in every branch.
+            'direct_permissions' => DB::table('model_has_permissions')
+                ->join('permissions', 'permissions.id', '=', 'model_has_permissions.permission_id')
+                ->where('model_has_permissions.model_type', User::class)
+                ->where('model_has_permissions.model_id', $user->id)
+                ->where('model_has_permissions.business_id', $business->id)
+                ->pluck('permissions.name'),
         ];
     }
 }

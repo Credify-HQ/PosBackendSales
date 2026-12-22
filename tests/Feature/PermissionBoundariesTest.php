@@ -246,6 +246,46 @@ class PermissionBoundariesTest extends TestCase
         );
     }
 
+    public function test_staff_list_says_who_has_a_pin_without_showing_it(): void
+    {
+        $manager = $this->member('Manager');
+        $cashier = $this->member('Cashier');
+        $cashier->forceFill(['pin_code' => '482915'])->save();
+
+        $list = $this->as($manager)->getJson('/api/business-users')->assertOk();
+        $rows = collect($list->json('data'))->keyBy('id');
+
+        $this->assertTrue($rows[$cashier->id]['has_pin']);
+        $this->assertFalse($rows[$manager->id]['has_pin']);
+        $this->assertFalse($rows[$this->owner->id]['can_manage']);
+        $this->assertStringNotContainsString('482915', $list->getContent());
+        $this->as($manager)->getJson("/api/business-users/{$cashier->id}")->assertOk()->assertJsonPath('data.has_pin', true);
+    }
+
+    public function test_access_endpoint_lists_permissions_given_straight_to_the_person(): void
+    {
+        $cashier = $this->member('Cashier');
+        setPermissionsTeamId($this->business->id);
+        $cashier->givePermissionTo('view analytics');
+
+        $access = $this->as($cashier)->getJson('/api/my-access')->assertOk();
+
+        $this->assertSame(['view analytics'], $access->json('data.0.direct_permissions'));
+    }
+
+    public function test_someone_who_receives_transfers_can_list_them(): void
+    {
+        $receiver = $this->member();
+        setPermissionsTeamId($this->business->id);
+        $role = Role::create(['name' => 'Receiver', 'guard_name' => 'api', 'business_id' => $this->business->id]);
+        $this->as($receiver)->getJson('/api/stock-transfer-requests')->assertForbidden();
+
+        $role->givePermissionTo('accept stock transfer');
+        $receiver->unsetRelations()->assignRole($role);
+
+        $this->as($receiver)->getJson('/api/stock-transfer-requests')->assertOk();
+    }
+
     public function test_permission_list_describes_each_permission_and_what_the_person_may_give(): void
     {
         $rows = collect($this->as($this->member('Manager'))->getJson('/api/permissions')->assertOk()->json('data'))->keyBy('name');

@@ -38,10 +38,11 @@ class StockTransferRequestController extends Controller
         // Set permission context
         setPermissionsTeamId($businessId);
 
-        // Check if user can view requests (either requester or approver, or owner)
+        // Anyone who can ask for, approve or receive a transfer can see the requests, as in show()
         $canView = $business->owner_id === $user->id ||
                     $user->hasPermissionTo('request stock transfer') ||
-                    $user->hasPermissionTo('approve stock transfer');
+                    $user->hasPermissionTo('approve stock transfer') ||
+                    $user->hasPermissionTo('accept stock transfer');
 
         if (! $canView) {
             return response()->json(['message' => 'Unauthorized'], 403);
@@ -54,7 +55,7 @@ class StockTransferRequestController extends Controller
         if ($request->has('branch_id')) {
             $branchId = (int) $request->input('branch_id');
 
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['request stock transfer', 'approve stock transfer'])) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['request stock transfer', 'approve stock transfer', 'accept stock transfer'])) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
 
