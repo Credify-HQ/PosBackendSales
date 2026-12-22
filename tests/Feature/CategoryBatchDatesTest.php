@@ -14,6 +14,7 @@ use App\Models\PurchaseOrderLine;
 use App\Models\Supplier;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class CategoryBatchDatesTest extends TestCase
@@ -41,10 +42,11 @@ class CategoryBatchDatesTest extends TestCase
         $this->actingAs($owner, 'sanctum')->withHeader('X-Business-Id', (string) $this->business->id);
     }
 
-    private function category(string $name, bool $requiresDates = false, ?int $parentId = null): int
+    private function category(string $name, bool $production = false, ?int $parentId = null, ?bool $expiry = null): int
     {
         return $this->postJson('/api/categories', [
-            'name' => $name, 'parent_id' => $parentId, 'requires_batch_dates' => $requiresDates,
+            'name' => $name, 'parent_id' => $parentId,
+            'requires_production_date' => $production, 'requires_expiry_date' => $expiry ?? $production,
         ])->assertCreated()->json('data.id');
     }
 
@@ -82,9 +84,11 @@ class CategoryBatchDatesTest extends TestCase
     public function test_a_new_category_does_not_require_dates_unless_told_to(): void
     {
         $this->postJson('/api/categories', ['name' => 'Soap'])
-            ->assertCreated()->assertJsonPath('data.requires_batch_dates', false);
-        $this->postJson('/api/categories', ['name' => 'Dairy', 'requires_batch_dates' => true])
-            ->assertCreated()->assertJsonPath('data.requires_batch_dates', true);
+            ->assertCreated()->assertJsonPath('data.requires_production_date', false)
+            ->assertJsonPath('data.requires_expiry_date', false);
+        $this->postJson('/api/categories', ['name' => 'Dairy', 'requires_expiry_date' => true])
+            ->assertCreated()->assertJsonPath('data.requires_production_date', false)
+            ->assertJsonPath('data.requires_expiry_date', true);
     }
 
     public function test_subcategories_follow_the_date_rule_of_their_parent(): void
@@ -92,19 +96,24 @@ class CategoryBatchDatesTest extends TestCase
         $food = $this->category('Food', true);
         $dairy = $this->category('Dairy', false, $food);
         $milk = $this->category('Milk', false, $dairy);
-        $this->assertTrue(ProductCategory::find($milk)->requires_batch_dates);
+        $this->assertTrue(ProductCategory::find($milk)->requires_expiry_date);
 
         // An update that does not mention the rule leaves it alone
         $this->putJson("/api/categories/{$food}", ['name' => 'All food'])
-            ->assertOk()->assertJsonPath('data.requires_batch_dates', true);
+            ->assertOk()->assertJsonPath('data.requires_expiry_date', true);
 
-        $this->putJson("/api/categories/{$food}", ['requires_batch_dates' => false])->assertOk();
-        $this->assertFalse(ProductCategory::find($milk)->requires_batch_dates);
+        // Each date is switched on its own
+        $this->putJson("/api/categories/{$food}", ['requires_production_date' => false])->assertOk();
+        $this->assertFalse(ProductCategory::find($milk)->requires_production_date);
+        $this->assertTrue(ProductCategory::find($milk)->requires_expiry_date);
+
+        $this->putJson("/api/categories/{$food}", ['requires_expiry_date' => false])->assertOk();
+        $this->assertFalse(ProductCategory::find($milk)->requires_expiry_date);
 
         // Moving a category under another takes that one's rule
         $frozen = $this->category('Frozen', true);
         $this->putJson("/api/categories/{$dairy}", ['parent_id' => $frozen])->assertOk();
-        $this->assertTrue(ProductCategory::find($milk)->requires_batch_dates);
+        $this->assertTrue(ProductCategory::find($milk)->requires_expiry_date);
     }
 
     public function test_purchase_needs_both_dates_only_when_the_category_does(): void
@@ -124,6 +133,37 @@ class CategoryBatchDatesTest extends TestCase
         $this->purchase($soap, ['expiry_date' => '2030-01-01'])->assertCreated();
     }
 
+    public function test_a_category_can_need_only_one_of_the_dates(): void
+    {
+        $bread = $this->product('Bread', $this->category('Bakery', false, null, true));
+        $this->purchase($bread)->assertStatus(422)
+            ->assertJsonValidationErrors(['expiry_date'])->assertJsonMissingValidationErrors(['manufacturing_date']);
+        $this->purchase($bread, ['expiry_date' => '2030-01-01'])->assertCreated();
+        $grn = $this->grnWith($bread);
+        $this->postJson("/api/goods-received-notes/{$grn}/submit")
+            ->assertStatus(422)->assertJsonPath('message', 'Some dates are missing. Add them for: Bread (expiry date)');
+
+        $paint = $this->product('Paint', $this->category('Paints', true, null, false));
+        $this->purchase($paint, ['expiry_date' => '2030-01-01'])->assertStatus(422)
+            ->assertJsonValidationErrors(['manufacturing_date'])->assertJsonMissingValidationErrors(['expiry_date']);
+        $this->purchase($paint, ['manufacturing_date' => '2026-01-01'])->assertCreated();
+    }
+
+    public function test_categories_that_needed_both_dates_still_do_after_the_split(): void
+    {
+        $dairy = $this->category('Dairy', true);
+        $soap = $this->category('Soap');
+        $migration = require database_path('migrations/2026_12_22_170000_split_requires_batch_dates_on_product_categories_table.php');
+
+        $migration->down();
+        $this->assertEquals([1, 0], DB::table('product_categories')->orderBy('id')->pluck('requires_batch_dates')->all());
+        $migration->up();
+
+        $this->assertTrue(ProductCategory::find($dairy)->requires_production_date);
+        $this->assertTrue(ProductCategory::find($dairy)->requires_expiry_date);
+        $this->assertFalse(ProductCategory::find($soap)->requires_expiry_date);
+    }
+
     public function test_only_received_stock_needs_dates(): void
     {
         $milk = $this->product('Milk', $this->category('Dairy', true));
@@ -140,11 +180,11 @@ class CategoryBatchDatesTest extends TestCase
         $grn = $this->grnWith($milk);
 
         $this->postJson("/api/goods-received-notes/{$grn}/submit")
-            ->assertStatus(422)->assertJsonPath('message', 'Add production and expiry dates for: Milk');
+            ->assertStatus(422)->assertJsonPath('message', 'Some dates are missing. Add them for: Milk (production date and expiry date)');
         $this->assertSame('draft', GoodsReceivedNote::find($grn)->status);
 
         // Turning the rule off for the category lifts it at once
-        $this->putJson("/api/categories/{$dairy}", ['requires_batch_dates' => false])->assertOk();
+        $this->putJson("/api/categories/{$dairy}", ['requires_production_date' => false, 'requires_expiry_date' => false])->assertOk();
         $this->postJson("/api/goods-received-notes/{$grn}/submit")->assertOk();
     }
 
@@ -179,11 +219,11 @@ class CategoryBatchDatesTest extends TestCase
     public function test_the_rule_is_sent_with_products(): void
     {
         $milk = $this->product('Milk', $this->category('Dairy', true));
-        $this->getJson('/api/products')->assertOk()->assertJsonPath('data.0.requires_batch_dates', true);
+        $this->getJson('/api/products')->assertOk()->assertJsonPath('data.0.requires_expiry_date', true);
         $this->getJson("/api/branch-products?branch_id={$this->branch->id}")
-            ->assertOk()->assertJsonPath('data.0.product.requires_batch_dates', true);
+            ->assertOk()->assertJsonPath('data.0.product.requires_expiry_date', true);
         $this->getJson("/api/inventory/stock-summary?branch_id={$this->branch->id}")
-            ->assertOk()->assertJsonPath('data.0.requires_batch_dates', true);
+            ->assertOk()->assertJsonPath('data.0.requires_expiry_date', true);
 
         $po = PurchaseOrder::create([
             'business_id' => $this->business->id, 'branch_id' => $this->branch->id,
@@ -194,6 +234,6 @@ class CategoryBatchDatesTest extends TestCase
             'branch_product_id' => $milk->id, 'quantity_ordered' => 5,
         ]);
         $this->getJson("/api/purchase-orders/{$po->id}/receivable")
-            ->assertOk()->assertJsonPath('lines.0.requires_batch_dates', true);
+            ->assertOk()->assertJsonPath('lines.0.requires_expiry_date', true);
     }
 }

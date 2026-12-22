@@ -391,7 +391,7 @@ class PurchaseOrderController extends Controller
                 'product_id' => $l->product_id,
                 'branch_product_id' => $l->branch_product_id,
                 'product' => $l->product ? ['id' => $l->product->id, 'name' => $l->product->name, 'sku' => $l->product->sku] : null,
-                'requires_batch_dates' => (bool) $l->product?->requiresBatchDates(),
+                ...($l->product?->batchDateRules() ?? []),
                 'quantity_ordered' => $ordered,
                 'quantity_received' => $received,
                 'quantity_remaining' => $remaining,

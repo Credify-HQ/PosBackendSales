@@ -477,7 +477,7 @@ class GoodsReceivedNoteController extends Controller
         $missingDates = $grn->client_uuid ? [] : $this->service->productsMissingBatchDates($grn);
         if ($missingDates !== []) {
             return response()->json([
-                'message' => 'Add production and expiry dates for: '.implode(', ', $missingDates),
+                'message' => 'Some dates are missing. Add them for: '.implode(', ', $missingDates),
             ], 422);
         }
 

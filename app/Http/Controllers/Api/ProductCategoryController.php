@@ -118,7 +118,8 @@ class ProductCategoryController extends Controller
             'description' => ['nullable', 'string'],
             'parent_id' => ['nullable', 'integer', 'exists:product_categories,id,business_id,'.$businessId],
             'section_id' => ['nullable', 'integer', $this->sectionRule($businessId)],
-            'requires_batch_dates' => ['sometimes', 'boolean'],
+            'requires_production_date' => ['sometimes', 'boolean'],
+            'requires_expiry_date' => ['sometimes', 'boolean'],
             'image' => ['nullable', 'string'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['nullable', 'boolean'],
@@ -168,12 +169,13 @@ class ProductCategoryController extends Controller
             'is_active' => $data['is_active'] ?? true,
             'meta_data' => $data['meta_data'] ?? null,
         ]);
-        // A subcategory always shares the section and date rule of its parent
+        // A subcategory always shares the section and date rules of its parent
         if (isset($parent)) {
             $category->inheritSettingsFrom($parent);
         } else {
             $category->group_id = $data['section_id'] ?? null;
-            $category->requires_batch_dates = $request->boolean('requires_batch_dates');
+            $category->requires_production_date = $request->boolean('requires_production_date');
+            $category->requires_expiry_date = $request->boolean('requires_expiry_date');
         }
         $category->save();
 
@@ -278,7 +280,8 @@ class ProductCategoryController extends Controller
             'description' => ['nullable', 'string'],
             'parent_id' => ['nullable', 'integer', 'exists:product_categories,id,business_id,'.$businessId],
             'section_id' => ['nullable', 'integer', $this->sectionRule($businessId)],
-            'requires_batch_dates' => ['sometimes', 'boolean'],
+            'requires_production_date' => ['sometimes', 'boolean'],
+            'requires_expiry_date' => ['sometimes', 'boolean'],
             'image' => ['nullable', 'string'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['nullable', 'boolean'],
@@ -342,7 +345,7 @@ class ProductCategoryController extends Controller
                 ]);
             }, ARRAY_FILTER_USE_KEY));
 
-            // A subcategory always shares the section and date rule of its parent
+            // A subcategory always shares the section and date rules of its parent
             $parent = $category->parent_id ? ProductCategory::find($category->parent_id) : null;
             if ($parent) {
                 $category->inheritSettingsFrom($parent);
@@ -350,8 +353,10 @@ class ProductCategoryController extends Controller
                 if (array_key_exists('section_id', $data)) {
                     $category->group_id = $data['section_id'];
                 }
-                if (array_key_exists('requires_batch_dates', $data)) {
-                    $category->requires_batch_dates = (bool) $data['requires_batch_dates'];
+                foreach (['requires_production_date', 'requires_expiry_date'] as $rule) {
+                    if (array_key_exists($rule, $data)) {
+                        $category->{$rule} = (bool) $data[$rule];
+                    }
                 }
             }
 
@@ -495,7 +500,8 @@ class ProductCategoryController extends Controller
             // Null when the section has since been deleted
             'section_id' => $category->section?->id,
             'section_name' => $category->section?->name,
-            'requires_batch_dates' => (bool) $category->requires_batch_dates,
+            'requires_production_date' => (bool) $category->requires_production_date,
+            'requires_expiry_date' => (bool) $category->requires_expiry_date,
             'image' => $category->image,
             'sort_order' => $category->sort_order,
             'is_active' => $category->is_active,

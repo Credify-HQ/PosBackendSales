@@ -88,34 +88,33 @@ class Product extends Model
     }
 
     /**
-     * Whether stock received for this product needs production and expiry dates.
+     * Which dates stock received for this product needs, as sent to the apps.
      * The category decides; a product without a category never needs them.
+     *
+     * @return array{requires_production_date: bool, requires_expiry_date: bool}
      */
-    public function requiresBatchDates(): bool
+    public function batchDateRules(): array
     {
-        return (bool) $this->category?->requires_batch_dates;
+        return [
+            'requires_production_date' => (bool) $this->category?->requires_production_date,
+            'requires_expiry_date' => (bool) $this->category?->requires_expiry_date,
+        ];
     }
 
     /**
-     * Validation errors for the dates this product needs but the given stock lacks
+     * The dates this product needs but the given stock lacks, as field => name
      *
      * @param  array<string, mixed>  $batch
-     * @return array<string, array<int, string>>
+     * @return array<string, string>
      */
-    public function missingBatchDateErrors(array $batch): array
+    public function missingBatchDates(array $batch): array
     {
-        if (! $this->requiresBatchDates()) {
-            return [];
-        }
+        $rules = $this->batchDateRules();
 
-        $errors = [];
-        foreach (['manufacturing_date' => 'production', 'expiry_date' => 'expiry'] as $field => $label) {
-            if (empty($batch[$field])) {
-                $errors[$field] = ["{$this->name} needs a {$label} date, because its category requires it."];
-            }
-        }
-
-        return $errors;
+        return array_filter([
+            'manufacturing_date' => $rules['requires_production_date'] && empty($batch['manufacturing_date']) ? 'production date' : null,
+            'expiry_date' => $rules['requires_expiry_date'] && empty($batch['expiry_date']) ? 'expiry date' : null,
+        ]);
     }
 
     /**

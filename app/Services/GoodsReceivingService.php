@@ -143,16 +143,20 @@ class GoodsReceivingService
     }
 
     /**
-     * Names of the products on this GRN whose category needs dates that are not filled in
+     * Products on this GRN that lack a date their category needs, such as "Milk (expiry date)"
      *
      * @return array<int, string>
      */
     public function productsMissingBatchDates(GoodsReceivedNote $grn): array
     {
         return $grn->lines()->with('product.category')->get()
-            ->filter(fn (GoodsReceivedNoteLine $line) => (float) $line->quantity_accepted > 0
-                && $line->product?->missingBatchDateErrors($line->only(['manufacturing_date', 'expiry_date'])))
-            ->map(fn (GoodsReceivedNoteLine $line) => $line->product->name)
+            ->filter(fn (GoodsReceivedNoteLine $line) => $line->product && (float) $line->quantity_accepted > 0)
+            ->map(function (GoodsReceivedNoteLine $line) {
+                $missing = $line->product->missingBatchDates($line->only(['manufacturing_date', 'expiry_date']));
+
+                return $missing === [] ? null : $line->product->name.' ('.implode(' and ', $missing).')';
+            })
+            ->filter()
             ->unique()
             ->values()
             ->all();

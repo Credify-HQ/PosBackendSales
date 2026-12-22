@@ -201,11 +201,15 @@ class InventoryController extends Controller
         $data = $validator->validated();
 
         if ($data['type'] === 'purchase') {
-            $missingDates = Product::with('category')->find($data['product_id'])?->missingBatchDateErrors($data) ?? [];
+            $product = Product::with('category')->find($data['product_id']);
+            $missingDates = $product?->missingBatchDates($data) ?? [];
             if ($missingDates !== []) {
                 return response()->json([
                     'message' => 'Validation error',
-                    'errors' => $missingDates,
+                    'errors' => array_map(
+                        fn (string $date) => ["{$product->name} needs its {$date}, because its category requires it."],
+                        $missingDates
+                    ),
                 ], 422);
             }
         }
@@ -592,7 +596,7 @@ class InventoryController extends Controller
                     'product_id' => $branchProduct->product_id,
                     'product_name' => $branchProduct->product->name ?? null,
                     'product_sku' => $branchProduct->product->sku ?? null,
-                    'requires_batch_dates' => (bool) $branchProduct->product?->requiresBatchDates(),
+                    ...($branchProduct->product?->batchDateRules() ?? []),
                     'branch_id' => $branchProduct->branch_id,
                     'branch_name' => $branchProduct->branch->name ?? null,
                     'stock_quantity' => $branchProduct->stock_quantity,
