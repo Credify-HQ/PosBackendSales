@@ -5,8 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ProductCategory;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Exists;
 
 class ProductCategoryController extends Controller
 {
@@ -114,6 +117,7 @@ class ProductCategoryController extends Controller
             'slug' => ['nullable', 'string', 'max:255', 'unique:product_categories,slug,NULL,id,business_id,'.$businessId],
             'description' => ['nullable', 'string'],
             'parent_id' => ['nullable', 'integer', 'exists:product_categories,id,business_id,'.$businessId],
+            'section_id' => ['nullable', 'integer', $this->sectionRule($businessId)],
             'image' => ['nullable', 'string'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['nullable', 'boolean'],
@@ -152,7 +156,7 @@ class ProductCategoryController extends Controller
             }
         }
 
-        $category = ProductCategory::create([
+        $category = new ProductCategory([
             'business_id' => $businessId,
             'name' => $data['name'],
             'slug' => $data['slug'],
@@ -163,6 +167,9 @@ class ProductCategoryController extends Controller
             'is_active' => $data['is_active'] ?? true,
             'meta_data' => $data['meta_data'] ?? null,
         ]);
+        // A subcategory always sits in the same section as its parent
+        $category->group_id = isset($parent) ? $parent->group_id : ($data['section_id'] ?? null);
+        $category->save();
 
         return response()->json([
             'message' => 'Category created successfully',
@@ -264,6 +271,7 @@ class ProductCategoryController extends Controller
             'slug' => ['sometimes', 'string', 'max:255', 'unique:product_categories,slug,'.$id.',id,business_id,'.$businessId],
             'description' => ['nullable', 'string'],
             'parent_id' => ['nullable', 'integer', 'exists:product_categories,id,business_id,'.$businessId],
+            'section_id' => ['nullable', 'integer', $this->sectionRule($businessId)],
             'image' => ['nullable', 'string'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['nullable', 'boolean'],
@@ -293,9 +301,8 @@ class ProductCategoryController extends Controller
                     ], 422);
                 }
 
-                // Check if parent is a descendant of current category
-                $descendants = $category->descendants()->pluck('id')->toArray();
-                if (in_array($data['parent_id'], $descendants)) {
+                // Check if parent is a descendant of current category (at any level)
+                if ($parent->isDescendantOf($category)) {
                     return response()->json([
                         'message' => 'Cannot set a descendant as parent (circular reference)',
                     ], 422);
@@ -320,12 +327,24 @@ class ProductCategoryController extends Controller
             }
         }
 
-        $category->update(array_filter($data, function ($key) {
-            return in_array($key, [
-                'name', 'slug', 'description', 'parent_id',
-                'image', 'sort_order', 'is_active', 'meta_data',
-            ]);
-        }, ARRAY_FILTER_USE_KEY));
+        DB::transaction(function () use ($category, $data) {
+            $category->fill(array_filter($data, function ($key) {
+                return in_array($key, [
+                    'name', 'slug', 'description', 'parent_id',
+                    'image', 'sort_order', 'is_active', 'meta_data',
+                ]);
+            }, ARRAY_FILTER_USE_KEY));
+
+            // A subcategory always sits in the same section as its parent
+            if ($category->parent_id) {
+                $category->group_id = ProductCategory::whereKey($category->parent_id)->value('group_id');
+            } elseif (array_key_exists('section_id', $data)) {
+                $category->group_id = $data['section_id'];
+            }
+
+            $category->save();
+            $category->applySectionToDescendants();
+        });
 
         return response()->json([
             'message' => 'Category updated successfully',
@@ -440,6 +459,16 @@ class ProductCategoryController extends Controller
     }
 
     /**
+     * A section must belong to this business and not be deleted
+     */
+    private function sectionRule(int|string $businessId): Exists
+    {
+        return Rule::exists('device_groups', 'id')
+            ->where('business_id', $businessId)
+            ->whereNull('deleted_at');
+    }
+
+    /**
      * Format category for response
      */
     private function formatCategory(ProductCategory $category, bool $withProducts = false): array
@@ -450,6 +479,9 @@ class ProductCategoryController extends Controller
             'slug' => $category->slug,
             'description' => $category->description,
             'parent_id' => $category->parent_id,
+            // Null when the section has since been deleted
+            'section_id' => $category->section?->id,
+            'section_name' => $category->section?->name,
             'image' => $category->image,
             'sort_order' => $category->sort_order,
             'is_active' => $category->is_active,

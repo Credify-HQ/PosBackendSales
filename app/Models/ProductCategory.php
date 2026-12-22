@@ -28,6 +28,7 @@ class ProductCategory extends Model
     protected $casts = [
         'is_active' => 'boolean',
         'sort_order' => 'integer',
+        'group_id' => 'integer',
     ];
 
     protected static function boot()
@@ -58,6 +59,29 @@ class ProductCategory extends Model
     public function parent(): BelongsTo
     {
         return $this->belongsTo(ProductCategory::class, 'parent_id');
+    }
+
+    /**
+     * Get the section (device group) this category is sold from.
+     * Set through the category controller only, so it is not mass assignable.
+     */
+    public function section(): BelongsTo
+    {
+        return $this->belongsTo(DeviceGroup::class, 'group_id');
+    }
+
+    /**
+     * Put every subcategory, at any level, in the same section as this category
+     */
+    public function applySectionToDescendants(): void
+    {
+        foreach ($this->children()->get() as $child) {
+            if ($child->group_id !== $this->group_id) {
+                $child->group_id = $this->group_id;
+                $child->save();
+            }
+            $child->applySectionToDescendants();
+        }
     }
 
     /**

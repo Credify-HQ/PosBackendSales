@@ -138,6 +138,12 @@ class BranchProductController extends Controller
             });
         }
 
+        if ($request->filled('section_id')) {
+            $query->whereHas('product.category', function ($q) use ($request) {
+                $q->where('group_id', $request->input('section_id'));
+            });
+        }
+
         $this->applyBranchProductListSort($query, $request);
 
         $branchProducts = $query->paginate($perPage);

@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Models\DeviceGroup;
+use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -504,5 +506,124 @@ class ProductCategoryRoutesTest extends TestCase
             ->getJson('/api/categories/'.$category->id.'?current_business_id='.$this->business->id);
 
         $response->assertStatus(404);
+    }
+
+    private function allow(string ...$permissions): void
+    {
+        $this->role->givePermissionTo($permissions);
+        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        setPermissionsTeamId($this->business->id);
+    }
+
+    private function section(string $name, ?Business $business = null): DeviceGroup
+    {
+        return DeviceGroup::create([
+            'business_id' => ($business ?? $this->business)->id,
+            'name' => $name,
+            'code' => strtoupper($name),
+        ]);
+    }
+
+    public function test_section_is_saved_and_returned(): void
+    {
+        $this->allow('view categories', 'create categories');
+        $bar = $this->section('Bar');
+
+        $this->actingAs($this->user, 'sanctum')
+            ->postJson('/api/categories?current_business_id='.$this->business->id, [
+                'name' => 'Drinks',
+                'section_id' => $bar->id,
+            ])
+            ->assertStatus(201)
+            ->assertJsonPath('data.section_id', $bar->id)
+            ->assertJsonPath('data.section_name', 'Bar');
+
+        $this->getJson('/api/categories?current_business_id='.$this->business->id)
+            ->assertOk()
+            ->assertJsonPath('data.0.section_id', $bar->id);
+    }
+
+    public function test_subcategories_follow_the_section_of_their_parent(): void
+    {
+        $this->allow('create categories', 'edit categories');
+        $bar = $this->section('Bar');
+        $kitchen = $this->section('Kitchen');
+        $url = '/api/categories?current_business_id='.$this->business->id;
+        $this->actingAs($this->user, 'sanctum');
+
+        $drinks = $this->postJson($url, ['name' => 'Drinks', 'section_id' => $bar->id])->json('data.id');
+        $beer = $this->postJson($url, ['name' => 'Beer', 'parent_id' => $drinks, 'section_id' => $kitchen->id])
+            ->assertStatus(201)
+            ->assertJsonPath('data.section_id', $bar->id)
+            ->json('data.id');
+        $lager = $this->postJson($url, ['name' => 'Lager', 'parent_id' => $beer])->json('data.id');
+        $drinksUrl = "/api/categories/{$drinks}?current_business_id={$this->business->id}";
+
+        // Changing the main category moves every level below it
+        $this->putJson($drinksUrl, ['section_id' => $kitchen->id])
+            ->assertOk()
+            ->assertJsonPath('data.section_id', $kitchen->id);
+        $this->assertSame($kitchen->id, ProductCategory::find($beer)->group_id);
+        $this->assertSame($kitchen->id, ProductCategory::find($lager)->group_id);
+
+        // An update that does not mention the section leaves it alone
+        $this->putJson($drinksUrl, ['name' => 'All drinks'])
+            ->assertOk()
+            ->assertJsonPath('data.section_id', $kitchen->id);
+
+        // Clearing it clears it everywhere
+        $this->putJson($drinksUrl, ['section_id' => null])
+            ->assertOk()
+            ->assertJsonPath('data.section_id', null);
+        $this->assertNull(ProductCategory::find($lager)->group_id);
+    }
+
+    public function test_section_of_another_business_or_deleted_section_is_rejected(): void
+    {
+        $this->allow('create categories');
+        $other = Business::create(['name' => 'Other', 'email' => 'o@test.com', 'owner_id' => User::factory()->create()->id]);
+        $foreign = $this->section('Bar', $other);
+        $deleted = $this->section('Old');
+        $deleted->delete();
+        $this->actingAs($this->user, 'sanctum');
+
+        foreach ([$foreign, $deleted] as $section) {
+            $this->postJson('/api/categories?current_business_id='.$this->business->id, [
+                'name' => 'Drinks',
+                'section_id' => $section->id,
+            ])->assertStatus(422)->assertJsonValidationErrors('section_id');
+        }
+    }
+
+    public function test_category_cannot_move_under_its_own_grandchild(): void
+    {
+        $this->allow('edit categories');
+        $make = fn (string $name, ?int $parentId = null) => ProductCategory::create([
+            'business_id' => $this->business->id, 'name' => $name, 'parent_id' => $parentId,
+        ])->id;
+        $drinks = $make('Drinks');
+        $lager = $make('Lager', $make('Beer', $drinks));
+
+        $this->actingAs($this->user, 'sanctum')
+            ->putJson("/api/categories/{$drinks}?current_business_id={$this->business->id}", ['parent_id' => $lager])
+            ->assertStatus(422);
+    }
+
+    public function test_products_can_be_filtered_by_section(): void
+    {
+        Permission::firstOrCreate(['name' => 'view products', 'guard_name' => 'api']);
+        $this->allow('view products');
+        $bar = $this->section('Bar');
+        $drinks = new ProductCategory(['business_id' => $this->business->id, 'name' => 'Drinks']);
+        $drinks->group_id = $bar->id;
+        $drinks->save();
+        Product::create(['business_id' => $this->business->id, 'name' => 'Water', 'base_selling_price' => 1, 'category_id' => $drinks->id]);
+        Product::create(['business_id' => $this->business->id, 'name' => 'Soap', 'base_selling_price' => 1]);
+
+        $this->actingAs($this->user, 'sanctum')
+            ->getJson("/api/products?current_business_id={$this->business->id}&section_id={$bar->id}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Water');
     }
 }

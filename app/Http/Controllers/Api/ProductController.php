@@ -59,7 +59,13 @@ class ProductController extends Controller
 
         // Filters
         if ($request->has('category_id')) {
-            $query->where('category_id', $request->input('category_id'));
+            $query->inCategory((int) $request->input('category_id'));
+        }
+
+        if ($request->filled('section_id')) {
+            $query->whereHas('category', function ($q) use ($request) {
+                $q->where('group_id', $request->input('section_id'));
+            });
         }
 
         if ($request->boolean('active_only', false)) {
@@ -991,7 +997,13 @@ class ProductController extends Controller
 
         // Apply filters
         if ($request->has('category_id')) {
-            $query->where('category_id', $request->input('category_id'));
+            $query->inCategory((int) $request->input('category_id'));
+        }
+
+        if ($request->filled('section_id')) {
+            $query->whereHas('category', function ($q) use ($request) {
+                $q->where('group_id', $request->input('section_id'));
+            });
         }
 
         if ($request->boolean('active_only', false)) {
