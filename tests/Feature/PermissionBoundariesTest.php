@@ -286,6 +286,18 @@ class PermissionBoundariesTest extends TestCase
         $this->as($receiver)->getJson('/api/stock-transfer-requests')->assertOk();
     }
 
+    public function test_someone_who_receives_goods_can_see_purchase_orders_but_not_raise_them(): void
+    {
+        $storekeeper = $this->member();
+        setPermissionsTeamId($this->business->id);
+        $role = Role::create(['name' => 'Receiver', 'guard_name' => 'api', 'business_id' => $this->business->id]);
+        $role->givePermissionTo('create grn');
+        $storekeeper->assignRole($role);
+
+        $this->as($storekeeper)->getJson('/api/purchase-orders')->assertOk();
+        $this->as($storekeeper)->postJson('/api/purchase-orders', [])->assertForbidden();
+    }
+
     public function test_permission_list_describes_each_permission_and_what_the_person_may_give(): void
     {
         $rows = collect($this->as($this->member('Manager'))->getJson('/api/permissions')->assertOk()->json('data'))->keyBy('name');

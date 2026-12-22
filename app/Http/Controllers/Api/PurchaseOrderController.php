@@ -15,6 +15,9 @@ class PurchaseOrderController extends Controller
 {
     use HasBranchAccess;
 
+    /** Goods are received against an order, so whoever receives them has to be able to open it. */
+    private const CAN_SEE = ['manage purchase orders', 'create grn'];
+
     public function index(Request $request)
     {
         $user = $request->user();
@@ -32,7 +35,7 @@ class PurchaseOrderController extends Controller
         }
 
         setPermissionsTeamId($businessId);
-        if ($business->owner_id !== $user->id && ! $user->hasPermissionTo('manage purchase orders')) {
+        if ($business->owner_id !== $user->id && ! $user->hasAnyPermission(self::CAN_SEE)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -51,7 +54,7 @@ class PurchaseOrderController extends Controller
             ])
             ->orderByDesc('id');
 
-        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, 'manage purchase orders');
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, self::CAN_SEE);
         if ($permittedBranches->isNotEmpty()) {
             $query->whereIn('branch_id', $permittedBranches);
         }
@@ -176,7 +179,7 @@ class PurchaseOrderController extends Controller
         }
 
         setPermissionsTeamId($businessId);
-        if ($business->owner_id !== $user->id && ! $user->hasPermissionTo('manage purchase orders')) {
+        if ($business->owner_id !== $user->id && ! $user->hasAnyPermission(self::CAN_SEE)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -185,7 +188,7 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => 'Purchase order not found'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id, 'manage purchase orders')) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id, self::CAN_SEE)) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
