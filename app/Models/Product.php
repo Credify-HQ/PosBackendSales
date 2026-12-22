@@ -88,6 +88,37 @@ class Product extends Model
     }
 
     /**
+     * Whether stock received for this product needs production and expiry dates.
+     * The category decides; a product without a category never needs them.
+     */
+    public function requiresBatchDates(): bool
+    {
+        return (bool) $this->category?->requires_batch_dates;
+    }
+
+    /**
+     * Validation errors for the dates this product needs but the given stock lacks
+     *
+     * @param  array<string, mixed>  $batch
+     * @return array<string, array<int, string>>
+     */
+    public function missingBatchDateErrors(array $batch): array
+    {
+        if (! $this->requiresBatchDates()) {
+            return [];
+        }
+
+        $errors = [];
+        foreach (['manufacturing_date' => 'production', 'expiry_date' => 'expiry'] as $field => $label) {
+            if (empty($batch[$field])) {
+                $errors[$field] = ["{$this->name} needs a {$label} date, because its category requires it."];
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
      * Get all branches where this product is available (through branch_products)
      */
     public function branches()

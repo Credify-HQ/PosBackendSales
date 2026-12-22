@@ -1542,6 +1542,7 @@ class SyncController extends Controller
                 'id' => $branchProduct->product->category->id,
                 'name' => $branchProduct->product->category->name,
             ] : null,
+            'requires_batch_dates' => $branchProduct->product->requiresBatchDates(),
 
             'cost_price' => $branchProduct->cost_price,
             'selling_price' => $branchProduct->selling_price,

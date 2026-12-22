@@ -118,6 +118,7 @@ class ProductCategoryController extends Controller
             'description' => ['nullable', 'string'],
             'parent_id' => ['nullable', 'integer', 'exists:product_categories,id,business_id,'.$businessId],
             'section_id' => ['nullable', 'integer', $this->sectionRule($businessId)],
+            'requires_batch_dates' => ['sometimes', 'boolean'],
             'image' => ['nullable', 'string'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['nullable', 'boolean'],
@@ -167,8 +168,13 @@ class ProductCategoryController extends Controller
             'is_active' => $data['is_active'] ?? true,
             'meta_data' => $data['meta_data'] ?? null,
         ]);
-        // A subcategory always sits in the same section as its parent
-        $category->group_id = isset($parent) ? $parent->group_id : ($data['section_id'] ?? null);
+        // A subcategory always shares the section and date rule of its parent
+        if (isset($parent)) {
+            $category->inheritSettingsFrom($parent);
+        } else {
+            $category->group_id = $data['section_id'] ?? null;
+            $category->requires_batch_dates = $request->boolean('requires_batch_dates');
+        }
         $category->save();
 
         return response()->json([
@@ -272,6 +278,7 @@ class ProductCategoryController extends Controller
             'description' => ['nullable', 'string'],
             'parent_id' => ['nullable', 'integer', 'exists:product_categories,id,business_id,'.$businessId],
             'section_id' => ['nullable', 'integer', $this->sectionRule($businessId)],
+            'requires_batch_dates' => ['sometimes', 'boolean'],
             'image' => ['nullable', 'string'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['nullable', 'boolean'],
@@ -335,15 +342,21 @@ class ProductCategoryController extends Controller
                 ]);
             }, ARRAY_FILTER_USE_KEY));
 
-            // A subcategory always sits in the same section as its parent
-            if ($category->parent_id) {
-                $category->group_id = ProductCategory::whereKey($category->parent_id)->value('group_id');
-            } elseif (array_key_exists('section_id', $data)) {
-                $category->group_id = $data['section_id'];
+            // A subcategory always shares the section and date rule of its parent
+            $parent = $category->parent_id ? ProductCategory::find($category->parent_id) : null;
+            if ($parent) {
+                $category->inheritSettingsFrom($parent);
+            } else {
+                if (array_key_exists('section_id', $data)) {
+                    $category->group_id = $data['section_id'];
+                }
+                if (array_key_exists('requires_batch_dates', $data)) {
+                    $category->requires_batch_dates = (bool) $data['requires_batch_dates'];
+                }
             }
 
             $category->save();
-            $category->applySectionToDescendants();
+            $category->applySettingsToDescendants();
         });
 
         return response()->json([
@@ -482,6 +495,7 @@ class ProductCategoryController extends Controller
             // Null when the section has since been deleted
             'section_id' => $category->section?->id,
             'section_name' => $category->section?->name,
+            'requires_batch_dates' => (bool) $category->requires_batch_dates,
             'image' => $category->image,
             'sort_order' => $category->sort_order,
             'is_active' => $category->is_active,

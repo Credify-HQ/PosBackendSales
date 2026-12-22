@@ -473,6 +473,14 @@ class GoodsReceivedNoteController extends Controller
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
+        // Goods received offline (client_uuid) are already on the shelf: never refuse them
+        $missingDates = $grn->client_uuid ? [] : $this->service->productsMissingBatchDates($grn);
+        if ($missingDates !== []) {
+            return response()->json([
+                'message' => 'Add production and expiry dates for: '.implode(', ', $missingDates),
+            ], 422);
+        }
+
         try {
             $submitted = $this->service->submit($grn, $user->id);
         } catch (\RuntimeException $e) {

@@ -124,10 +124,23 @@ class InventoryBatchService
         }
 
         if (! $batch) {
+            // Dated stock only joins a batch with the same dates, or its dates would be lost
+            $dates = array_filter([
+                'manufacturing_date' => $batchAttributes['manufacturing_date'] ?? null,
+                'expiry_date' => $batchAttributes['expiry_date'] ?? null,
+            ]);
+
             $batch = ProductBatch::where('product_id', $productId)
                 ->where('branch_id', $branchId)
                 ->where('status', 'active')
                 ->where('current_quantity', '>', 0)
+                ->when($dates !== [], function ($query) use ($dates) {
+                    foreach (['manufacturing_date', 'expiry_date'] as $field) {
+                        isset($dates[$field])
+                            ? $query->whereDate($field, $dates[$field])
+                            : $query->whereNull($field);
+                    }
+                })
                 ->orderBy('expiry_date', 'asc')
                 ->orderBy('created_at', 'asc')
                 ->first();

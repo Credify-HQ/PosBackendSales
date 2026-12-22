@@ -124,6 +124,7 @@ class BranchProductService
                     'id' => $branchProduct->product->category->id,
                     'name' => $branchProduct->product->category->name,
                 ] : null,
+                'requires_batch_dates' => $branchProduct->product->requiresBatchDates(),
             ],
             'pricing' => [
                 'cost_price' => $branchProduct->cost_price,

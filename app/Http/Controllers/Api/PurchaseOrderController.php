@@ -372,7 +372,7 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $po = PurchaseOrder::where('business_id', $businessId)->where('id', $id)->with(['lines.product'])->first();
+        $po = PurchaseOrder::where('business_id', $businessId)->where('id', $id)->with(['lines.product.category'])->first();
         if (! $po) {
             return response()->json(['message' => 'Purchase order not found'], 404);
         }
@@ -391,6 +391,7 @@ class PurchaseOrderController extends Controller
                 'product_id' => $l->product_id,
                 'branch_product_id' => $l->branch_product_id,
                 'product' => $l->product ? ['id' => $l->product->id, 'name' => $l->product->name, 'sku' => $l->product->sku] : null,
+                'requires_batch_dates' => (bool) $l->product?->requiresBatchDates(),
                 'quantity_ordered' => $ordered,
                 'quantity_received' => $received,
                 'quantity_remaining' => $remaining,

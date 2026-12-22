@@ -1130,6 +1130,7 @@ class ProductController extends Controller
                 'name' => $product->category->name,
                 'slug' => $product->category->slug,
             ] : null,
+            'requires_batch_dates' => $product->requiresBatchDates(),
             'name' => $product->name,
             'sku' => $product->sku,
             'barcode' => $product->barcode,

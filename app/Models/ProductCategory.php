@@ -29,6 +29,7 @@ class ProductCategory extends Model
         'is_active' => 'boolean',
         'sort_order' => 'integer',
         'group_id' => 'integer',
+        'requires_batch_dates' => 'boolean',
     ];
 
     protected static function boot()
@@ -71,16 +72,26 @@ class ProductCategory extends Model
     }
 
     /**
-     * Put every subcategory, at any level, in the same section as this category
+     * Give this category the settings every subcategory shares with its parent:
+     * the section, and whether stock needs production and expiry dates
      */
-    public function applySectionToDescendants(): void
+    public function inheritSettingsFrom(ProductCategory $parent): void
+    {
+        $this->group_id = $parent->group_id;
+        $this->requires_batch_dates = $parent->requires_batch_dates;
+    }
+
+    /**
+     * Pass this category's inherited settings on to every subcategory, at any level
+     */
+    public function applySettingsToDescendants(): void
     {
         foreach ($this->children()->get() as $child) {
-            if ($child->group_id !== $this->group_id) {
-                $child->group_id = $this->group_id;
+            $child->inheritSettingsFrom($this);
+            if ($child->isDirty()) {
                 $child->save();
             }
-            $child->applySectionToDescendants();
+            $child->applySettingsToDescendants();
         }
     }
 

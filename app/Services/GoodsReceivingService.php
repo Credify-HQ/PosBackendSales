@@ -142,6 +142,22 @@ class GoodsReceivingService
         $line->delete();
     }
 
+    /**
+     * Names of the products on this GRN whose category needs dates that are not filled in
+     *
+     * @return array<int, string>
+     */
+    public function productsMissingBatchDates(GoodsReceivedNote $grn): array
+    {
+        return $grn->lines()->with('product.category')->get()
+            ->filter(fn (GoodsReceivedNoteLine $line) => (float) $line->quantity_accepted > 0
+                && $line->product?->missingBatchDateErrors($line->only(['manufacturing_date', 'expiry_date'])))
+            ->map(fn (GoodsReceivedNoteLine $line) => $line->product->name)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     public function submit(GoodsReceivedNote $grn, int $userId): GoodsReceivedNote
     {
         if ($grn->status !== 'draft') {

@@ -180,8 +180,8 @@ class InventoryController extends Controller
             'related_branch_id' => ['nullable', 'integer', 'exists:branches,id,business_id,'.$businessId],
             'notes' => ['nullable', 'string'],
             'meta_data' => ['nullable', 'array'],
-            // Batch dates are optional. The storekeeper receive form records quantity
-            // without a lot, and the batch row is created with a generated number.
+            // Batch dates are optional here; a purchase of a product whose category
+            // needs them is checked below. Without a batch number one is generated.
             'batch_number' => ['nullable', 'string', 'max:255'],
             'lot_number' => ['nullable', 'string', 'max:255'],
             'manufacturing_date' => ['nullable', 'date'],
@@ -199,6 +199,17 @@ class InventoryController extends Controller
         }
 
         $data = $validator->validated();
+
+        if ($data['type'] === 'purchase') {
+            $missingDates = Product::with('category')->find($data['product_id'])?->missingBatchDateErrors($data) ?? [];
+            if ($missingDates !== []) {
+                return response()->json([
+                    'message' => 'Validation error',
+                    'errors' => $missingDates,
+                ], 422);
+            }
+        }
+
         $data['quantity'] = BusinessQuantityPolicy::normalizeForBusiness($business, (float) $data['quantity']);
         $minStockIn = BusinessQuantityPolicy::minStockQuantity($business);
         if (in_array($data['type'], ['purchase', 'initial', 'return', 'transfer_in'], true)
@@ -574,13 +585,14 @@ class InventoryController extends Controller
             }
         }
 
-        $summary = $query->with(['product', 'branch'])
+        $summary = $query->with(['product.category', 'branch'])
             ->get()
             ->map(function ($branchProduct) {
                 return [
                     'product_id' => $branchProduct->product_id,
                     'product_name' => $branchProduct->product->name ?? null,
                     'product_sku' => $branchProduct->product->sku ?? null,
+                    'requires_batch_dates' => (bool) $branchProduct->product?->requiresBatchDates(),
                     'branch_id' => $branchProduct->branch_id,
                     'branch_name' => $branchProduct->branch->name ?? null,
                     'stock_quantity' => $branchProduct->stock_quantity,
