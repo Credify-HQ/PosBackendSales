@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Business;
+use App\Models\PaymentMethod;
 use App\Models\User;
 use App\Support\PermissionCatalog;
 use Illuminate\Http\Request;
@@ -129,6 +130,8 @@ class BusinessController extends Controller
         $user->businesses()->attach($business->id, [
             'is_active' => true,
         ]);
+
+        PaymentMethod::ensureDefaultsForBusiness($business->id);
 
         // Create default roles for the business
         $roles = $this->createDefaultRoles($business);

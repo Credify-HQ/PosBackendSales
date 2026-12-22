@@ -190,6 +190,22 @@ class BusinessRoutesTest extends TestCase
             ->assertJsonPath('data.branch.code', 'MAIN');
     }
 
+    public function test_new_business_starts_with_the_default_payment_methods(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $businessId = $this->postJson('/api/businesses', ['name' => 'Corner Shop'])
+            ->assertStatus(201)
+            ->json('data.business.id');
+
+        $this->getJson('/api/payment-methods?is_active=1&current_business_id='.$businessId)
+            ->assertOk()
+            ->assertJsonCount(3)
+            ->assertJsonPath('0.name', 'Cash')
+            ->assertJsonPath('1.name', 'Credit/Debit Card')
+            ->assertJsonPath('2.name', 'Mobile Money');
+    }
+
     public function test_unauthenticated_user_cannot_create_business()
     {
         $response = $this->postJson('/api/businesses', [

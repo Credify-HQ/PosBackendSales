@@ -54,4 +54,32 @@ class PaymentMethod extends Model
     {
         return $query->orderBy('sort_order')->orderBy('name');
     }
+
+    /**
+     * Give a business the default payment methods, unless it already has any, active or not.
+     *
+     * @return bool Whether the defaults were added.
+     */
+    public static function ensureDefaultsForBusiness(int $businessId): bool
+    {
+        if (static::forBusiness($businessId)->exists()) {
+            return false;
+        }
+
+        $defaults = [
+            ['name' => 'Cash', 'type' => 'cash', 'sort_order' => 1],
+            ['name' => 'Credit/Debit Card', 'type' => 'card', 'sort_order' => 2],
+            ['name' => 'Mobile Money', 'type' => 'mobile_money', 'sort_order' => 3],
+        ];
+
+        foreach ($defaults as $method) {
+            static::create([
+                ...$method,
+                'business_id' => $businessId,
+                'is_active' => true,
+            ]);
+        }
+
+        return true;
+    }
 }
