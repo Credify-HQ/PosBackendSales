@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\StockWriteoff;
 use App\Services\InventoryBatchService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -60,7 +61,7 @@ class StockWriteoffController extends Controller
             $branchId = $request->branch_id;
 
             // Verify user has access to this branch
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'write off stock')) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
 
@@ -164,7 +165,7 @@ class StockWriteoffController extends Controller
                 ], 422);
             }
 
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'write off stock')) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
 
@@ -182,7 +183,7 @@ class StockWriteoffController extends Controller
             }
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'write off stock')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -282,7 +283,7 @@ class StockWriteoffController extends Controller
     /**
      * Write off stock for a specific batch (quantity and source from request).
      */
-    private function storeWriteoffWithBatch(Request $request, $user, int $businessId): \Illuminate\Http\JsonResponse
+    private function storeWriteoffWithBatch(Request $request, $user, int $businessId): JsonResponse
     {
         $batch = ProductBatch::with(['product', 'branch'])
             ->where('id', $request->batch_id)
@@ -296,7 +297,7 @@ class StockWriteoffController extends Controller
             ], 422);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $batch->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $batch->branch_id, 'write off stock')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -452,7 +453,7 @@ class StockWriteoffController extends Controller
             ], 422);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $batch->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $batch->branch_id, 'write off stock')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -540,7 +541,7 @@ class StockWriteoffController extends Controller
                 'store_quantity_after' => $storeQuantityAfter,
                 'reference_number' => 'WO-'.str_pad($writeoff->id, 8, '0', STR_PAD_LEFT),
                 'notes' => $request->reason,
-            ]); 
+            ]);
 
             return $writeoff;
         });
@@ -584,7 +585,7 @@ class StockWriteoffController extends Controller
             ->findOrFail($id);
 
         // Verify branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $writeoff->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $writeoff->branch_id, 'write off stock')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 

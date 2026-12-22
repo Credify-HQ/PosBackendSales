@@ -60,9 +60,9 @@ class RefundRequestController extends Controller
         ])->forBusiness($businessId);
 
         // Filter by accessible branches
-        $accessibleBranches = $user->getBranchesInBusiness($businessId);
+        $accessibleBranches = $this->getPermittedBranches($user, $businessId, ['request refund', 'approve refund']);
         if ($accessibleBranches->isNotEmpty()) {
-            $query->whereIn('branch_id', $accessibleBranches->pluck('id'));
+            $query->whereIn('branch_id', $accessibleBranches);
         }
 
         // If user can only request (not approve), show only their requests
@@ -77,7 +77,7 @@ class RefundRequestController extends Controller
 
         if ($request->filled('branch_id')) {
             $branchId = $request->branch_id;
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['request refund', 'approve refund'])) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
@@ -132,7 +132,7 @@ class RefundRequestController extends Controller
             ->findOrFail($validated['sale_id']);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, 'request refund')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -240,7 +240,7 @@ class RefundRequestController extends Controller
     /**
      * Restore inventory for a refunded quantity of a sale item.
      *
-     * @param  \App\Models\SaleItem  $saleItem  SaleItem model (has product_id, batch_id, etc.)
+     * @param  SaleItem  $saleItem  SaleItem model (has product_id, batch_id, etc.)
      * @param  float  $quantity  Quantity to restore
      */
     private function restoreInventoryForRefund(Sale $sale, SaleItem $saleItem, float $quantity, int $businessId, int $userId): void
@@ -332,7 +332,7 @@ class RefundRequestController extends Controller
         ])->forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $refundRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $refundRequest->branch_id, ['request refund', 'approve refund'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -372,7 +372,7 @@ class RefundRequestController extends Controller
             ->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $refundRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $refundRequest->branch_id, 'approve refund')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -476,7 +476,7 @@ class RefundRequestController extends Controller
         $refundRequest = RefundRequest::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $refundRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $refundRequest->branch_id, 'approve refund')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 

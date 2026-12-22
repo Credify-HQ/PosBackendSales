@@ -68,13 +68,13 @@ class DeviceController extends Controller
 
         if ($request->filled('branch_id')) {
             $branchId = (int) $request->branch_id;
-            if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId, ['sync data', 'view device groups', 'assign device to group'])) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
         } else {
             // If the user is branch-scoped, restrict to permitted branches (and devices with null branch).
-            $permittedBranches = $this->getPermittedBranches($user, (int) $businessId);
+            $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, ['sync data', 'view device groups', 'assign device to group']);
             if ($permittedBranches->isNotEmpty()) {
                 $query->where(function ($q) use ($permittedBranches) {
                     $q->whereIn('branch_id', $permittedBranches)
@@ -132,7 +132,7 @@ class DeviceController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        if ($device->branch_id && ! $this->userHasBranchAccess($user, (int) $businessId, (int) $device->branch_id)) {
+        if ($device->branch_id && ! $this->userHasBranchAccess($user, (int) $businessId, (int) $device->branch_id, ['sync data', 'view device groups', 'assign device to group'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -196,7 +196,7 @@ class DeviceController extends Controller
         }
 
         $branchId = $request->input('branch_id');
-        if ($branchId !== null && ! $this->userHasBranchAccess($user, (int) $businessId, (int) $branchId)) {
+        if ($branchId !== null && ! $this->userHasBranchAccess($user, (int) $businessId, (int) $branchId, ['sync data', 'manage device groups'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -273,7 +273,7 @@ class DeviceController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        if ($device->branch_id && ! $this->userHasBranchAccess($user, (int) $businessId, (int) $device->branch_id)) {
+        if ($device->branch_id && ! $this->userHasBranchAccess($user, (int) $businessId, (int) $device->branch_id, ['sync data', 'manage device groups'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -294,4 +294,3 @@ class DeviceController extends Controller
         return response()->noContent();
     }
 }
-

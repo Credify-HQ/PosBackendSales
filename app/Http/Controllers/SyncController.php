@@ -37,6 +37,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class SyncController extends Controller
 {
@@ -97,7 +98,7 @@ class SyncController extends Controller
         }
 
         // Verify branch access if branch_id provided
-        if ($request->branch_id && ! $this->userHasBranchAccess($user, $businessId, $request->branch_id)) {
+        if ($request->branch_id && ! $this->userHasBranchAccess($user, $businessId, $request->branch_id, 'sync data')) {
             return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
         }
 
@@ -170,7 +171,7 @@ class SyncController extends Controller
         }
 
         // Verify branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $request->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $request->branch_id, 'sync data')) {
             return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
         }
 
@@ -293,7 +294,7 @@ class SyncController extends Controller
         if (! $branch) {
             return response()->json(['success' => false, 'message' => 'Branch not found or does not belong to business'], 404);
         }
-        if (! $this->userHasBranchAccess($user, $businessId, (int) $request->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, (int) $request->branch_id, 'sync data')) {
             return response()->json(['success' => false, 'message' => 'You do not have access to this branch'], 403);
         }
 
@@ -662,12 +663,12 @@ class SyncController extends Controller
 
         if ($request->filled('branch_id')) {
             $branchId = $request->branch_id;
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'sync data')) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
         } else {
-            $accessibleBranches = $user->getBranchesInBusiness($businessId);
+            $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'sync data');
             if ($accessibleBranches->isNotEmpty()) {
                 $query->where(function ($q) use ($accessibleBranches) {
                     $q->whereIn('branch_id', $accessibleBranches)
@@ -923,7 +924,7 @@ class SyncController extends Controller
                     (float) ($item['quantity'] ?? 0),
                     'quantity'
                 );
-            } catch (\Illuminate\Validation\ValidationException $e) {
+            } catch (ValidationException $e) {
                 throw new \Exception('Decimal quantities are not enabled for this business');
             }
         }
@@ -1441,7 +1442,7 @@ class SyncController extends Controller
             try {
                 BusinessQuantityPolicy::assertAllowed($grn->business_id, (float) ($line['quantity_received'] ?? 0), 'quantity_received');
                 BusinessQuantityPolicy::assertAllowed($grn->business_id, (float) ($line['quantity_accepted'] ?? 0), 'quantity_accepted');
-            } catch (\Illuminate\Validation\ValidationException $e) {
+            } catch (ValidationException $e) {
                 throw new \Exception('Decimal quantities are not enabled for this business');
             }
             $qtyReceived = BusinessQuantityPolicy::normalizeForBusiness($grn->business_id, (float) ($line['quantity_received'] ?? 0));

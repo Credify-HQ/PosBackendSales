@@ -10,6 +10,7 @@ use App\Models\Branch;
 use App\Models\BranchProduct;
 use App\Models\Business;
 use App\Models\Product;
+use App\Models\ProductCategory;
 use App\Models\ProductUnit;
 use App\Models\User;
 use App\Services\BranchProductService;
@@ -76,7 +77,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['view products', 'view inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -123,7 +124,7 @@ class BranchProductController extends Controller
         }
 
         if ($request->filled('category_id')) {
-            $category = \App\Models\ProductCategory::where('id', $request->input('category_id'))
+            $category = ProductCategory::where('id', $request->input('category_id'))
                 ->where('business_id', $businessId)
                 ->first();
 
@@ -194,7 +195,7 @@ class BranchProductController extends Controller
             return response()->json(['message' => 'Branch not found'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $branchId)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $branchId, ['view inventory', 'view products'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -314,7 +315,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'], ['manage branch products', 'manage inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -402,7 +403,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'], 'manage branch products')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -520,7 +521,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, ['view products', 'view inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -566,7 +567,7 @@ class BranchProductController extends Controller
             return response()->json(['message' => 'Access denied'], 403);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, ['view products', 'view inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -630,7 +631,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, 'manage branch products')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -742,7 +743,7 @@ class BranchProductController extends Controller
             return response()->json(['message' => 'Access denied'], 403);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, 'set branch product selling price')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -798,7 +799,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, 'manage branch products')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -851,7 +852,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, ['manage inventory', 'adjust inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -934,7 +935,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view inventory')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -1046,7 +1047,7 @@ class BranchProductController extends Controller
             }
 
             // Verify user has access to this branch
-            if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, 'manage branch products')) {
                 $failed[] = [
                     'id' => $update['id'],
                     'reason' => 'You do not have access to this branch',
@@ -1117,7 +1118,7 @@ class BranchProductController extends Controller
         }
 
         // Get the category and verify it belongs to the business
-        $category = \App\Models\ProductCategory::where('id', $categoryId)
+        $category = ProductCategory::where('id', $categoryId)
             ->where('business_id', $businessId)
             ->first();
 
@@ -1155,14 +1156,14 @@ class BranchProductController extends Controller
             }
 
             // Verify user has access to this branch
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['view products', 'view inventory'])) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
 
             $query->where('branch_id', $branchId);
         } else {
             // Scope to user's permitted branches
-            $permittedBranches = $this->getPermittedBranches($user, $businessId);
+            $permittedBranches = $this->getPermittedBranches($user, $businessId, ['view products', 'view inventory']);
             if ($permittedBranches->isNotEmpty()) {
                 $query->whereIn('branch_id', $permittedBranches);
             } else {
@@ -1265,7 +1266,7 @@ class BranchProductController extends Controller
     /**
      * Recursively get all descendant category IDs
      */
-    private function getAllDescendantCategoryIds(\App\Models\ProductCategory $category): array
+    private function getAllDescendantCategoryIds(ProductCategory $category): array
     {
         $categoryIds = [];
 
@@ -1322,7 +1323,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, ['approve shelf store move', 'manage inventory', 'adjust inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -1408,7 +1409,7 @@ class BranchProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, ['approve shelf store move', 'manage inventory', 'adjust inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -1493,7 +1494,7 @@ class BranchProductController extends Controller
             return response()->json(['message' => 'Branch not found or does not belong to this business.'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['approve shelf store move', 'manage inventory', 'adjust inventory'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -1636,7 +1637,7 @@ class BranchProductController extends Controller
             return response()->json(['message' => 'Branch not found or does not belong to this business.'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'set branch product selling price')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -1704,7 +1705,7 @@ class BranchProductController extends Controller
     public function indexUnitPrices(Request $request, int $id)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'view products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1719,7 +1720,7 @@ class BranchProductController extends Controller
     public function storeUnitPrice(Request $request, int $id)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1743,7 +1744,7 @@ class BranchProductController extends Controller
     public function updateUnitPrice(Request $request, int $id, int $unitPriceId)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1767,7 +1768,7 @@ class BranchProductController extends Controller
     public function destroyUnitPrice(Request $request, int $id, int $unitPriceId)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1787,7 +1788,7 @@ class BranchProductController extends Controller
     public function indexQuantityTiers(Request $request, int $id)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'view products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1802,7 +1803,7 @@ class BranchProductController extends Controller
     public function storeQuantityTier(Request $request, int $id)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1826,7 +1827,7 @@ class BranchProductController extends Controller
     public function updateQuantityTier(Request $request, int $id, int $tierId)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1852,7 +1853,7 @@ class BranchProductController extends Controller
     public function destroyQuantityTier(Request $request, int $id, int $tierId)
     {
         $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
-        if ($branchProduct instanceof \Illuminate\Http\JsonResponse) {
+        if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
 
@@ -1869,7 +1870,7 @@ class BranchProductController extends Controller
     /**
      * Get branch product for request; return JSON error or BranchProduct.
      */
-    private function getBranchProductForRequest(Request $request, int $branchProductId, string $permission): BranchProduct|\Illuminate\Http\JsonResponse
+    private function getBranchProductForRequest(Request $request, int $branchProductId, string $permission): BranchProduct|JsonResponse
     {
         $user = $request->user();
         $businessId = $request->header('X-Business-Id') ?? $request->input('business_id') ?? $request->input('current_business_id');
@@ -1901,7 +1902,7 @@ class BranchProductController extends Controller
             return response()->json(['message' => 'Access denied'], 403);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, $permission)) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 

@@ -51,6 +51,10 @@ class PurchaseOrderController extends Controller
             ])
             ->orderByDesc('id');
 
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, 'manage purchase orders');
+        if ($permittedBranches->isNotEmpty()) {
+            $query->whereIn('branch_id', $permittedBranches);
+        }
         if ($branchId) {
             $query->where('branch_id', $branchId);
         }
@@ -113,7 +117,7 @@ class PurchaseOrderController extends Controller
         }
 
         $v = $validator->validated();
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $v['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $v['branch_id'], 'manage purchase orders')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -181,7 +185,7 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => 'Purchase order not found'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id, 'manage purchase orders')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -212,6 +216,10 @@ class PurchaseOrderController extends Controller
         $po = PurchaseOrder::where('business_id', $businessId)->where('id', $id)->first();
         if (! $po) {
             return response()->json(['message' => 'Purchase order not found'], 404);
+        }
+
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id, 'manage purchase orders')) {
+            return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
         if ($po->status !== 'draft') {
@@ -292,6 +300,10 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => 'Purchase order not found'], 404);
         }
 
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id, 'manage purchase orders')) {
+            return response()->json(['message' => 'You do not have access to this branch'], 403);
+        }
+
         if ($po->status !== 'draft') {
             return response()->json(['message' => 'Only draft purchase orders can be submitted'], 422);
         }
@@ -327,6 +339,10 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => 'Purchase order not found'], 404);
         }
 
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id, 'manage purchase orders')) {
+            return response()->json(['message' => 'You do not have access to this branch'], 403);
+        }
+
         $po->update(['status' => 'cancelled', 'cancelled_at' => now()]);
 
         return response()->json(['purchase_order' => $po->fresh()->load(['supplier', 'lines'])]);
@@ -358,7 +374,7 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => 'Purchase order not found'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $po->branch_id, 'manage purchase orders')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -415,10 +431,13 @@ class PurchaseOrderController extends Controller
         $limit = (int) ($request->input('limit') ?? 10);
         $limit = max(1, min(50, $limit));
 
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, ['view inventory', 'manage purchase orders']);
+
         $rows = DB::table('purchase_order_lines as l')
             ->join('purchase_orders as p', 'p.id', '=', 'l.purchase_order_id')
             ->join('products as pr', 'pr.id', '=', 'l.product_id')
             ->where('p.business_id', $businessId)
+            ->when($permittedBranches->isNotEmpty(), fn ($q) => $q->whereIn('p.branch_id', $permittedBranches))
             ->whereNotIn('p.status', ['cancelled', 'received'])
             ->selectRaw('l.product_id, pr.name as product_name, SUM(l.quantity_ordered) as qty_ordered, SUM(l.quantity_received) as qty_received, (SUM(l.quantity_ordered) - SUM(l.quantity_received)) as variance')
             ->groupBy('l.product_id', 'pr.name')

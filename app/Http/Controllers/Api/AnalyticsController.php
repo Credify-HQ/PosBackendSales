@@ -14,7 +14,9 @@ use App\Support\SaleReturns;
 use App\Support\SalesProfit;
 use App\Support\ShiftMoney;
 use Carbon\Carbon;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -182,7 +184,7 @@ class AnalyticsController extends Controller
 
             // Branch contributions
             // Scope branch contributions to permitted branches
-            $permittedBranches = $this->getPermittedBranches($user, $businessId);
+            $permittedBranches = $this->getPermittedBranches($user, $businessId, 'view analytics');
             $result['branch_contributions'] = $this->getBranchContributions($businessId, $startDate, $endDate, $permittedBranches);
 
             // Revenue trend (bucketed by granularity / range)
@@ -249,7 +251,7 @@ class AnalyticsController extends Controller
 
         if ($branchId) {
             // Check if user has access to specific branch
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view analytics')) {
                 return response()->json(['message' => 'Unauthorized'], 403);
             }
             $branches = [$branchId];
@@ -258,7 +260,7 @@ class AnalyticsController extends Controller
             if (! $user->hasPermissionTo('view analytics')) {
                 return response()->json(['message' => 'Unauthorized'], 403);
             }
-            $permittedBranches = $this->getPermittedBranches($user, $businessId);
+            $permittedBranches = $this->getPermittedBranches($user, $businessId, 'view analytics');
             // If empty collection, user has business-wide access - get all branches
             if ($permittedBranches->isEmpty()) {
                 $branches = Branch::where('business_id', $businessId)->pluck('id')->toArray();
@@ -373,7 +375,7 @@ class AnalyticsController extends Controller
         $branchId = $request->input('branch_id');
 
         // Verify branch access if branch_id provided
-        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId, 'view analytics')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -569,7 +571,7 @@ class AnalyticsController extends Controller
         $branchId = $request->input('branch_id');
 
         // Verify branch access if branch_id provided
-        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId, 'view financial reports')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -697,7 +699,7 @@ class AnalyticsController extends Controller
         $branchId = $request->input('branch_id');
 
         // Verify branch access if branch_id provided
-        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId, 'view analytics')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -760,7 +762,7 @@ class AnalyticsController extends Controller
      *
      * @param  array<int, int>|null  $branchIds
      * @param  array{0: mixed, 1: mixed}  $bounds  UTC start and end
-     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     * @return Collection<int, array<string, mixed>>
      */
     private function depositsCollected(int $businessId, ?array $branchIds, array $bounds)
     {
@@ -817,7 +819,7 @@ class AnalyticsController extends Controller
      *
      * @param  array<int, int>|null  $branchIds
      * @param  array{0: mixed, 1: mixed}  $bounds  UTC start and end
-     * @return \Illuminate\Support\Collection<string, array{count: int, returned_value: float, new_value: float}>
+     * @return Collection<string, array{count: int, returned_value: float, new_value: float}>
      */
     private function returnsInPeriod(int $businessId, ?array $branchIds, array $bounds)
     {
@@ -863,7 +865,7 @@ class AnalyticsController extends Controller
 
         $branchId = $request->input('branch_id');
         if ($branchId) {
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view analytics')) {
                 return response()->json(['message' => 'Unauthorized'], 403);
             }
             $branchIds = [(int) $branchId];
@@ -871,7 +873,7 @@ class AnalyticsController extends Controller
             if (! $user->hasPermissionTo('view analytics')) {
                 return response()->json(['message' => 'Unauthorized'], 403);
             }
-            $permitted = $this->getPermittedBranches($user, $businessId);
+            $permitted = $this->getPermittedBranches($user, $businessId, 'view analytics');
             // Empty means the user can see every branch.
             $branchIds = $permitted->isEmpty()
                 ? null
@@ -1246,7 +1248,7 @@ class AnalyticsController extends Controller
     }
 
     /**
-     * @return array{0:\Illuminate\Database\Query\Expression|string, 1:string}
+     * @return array{0:Expression|string, 1:string}
      */
     private function trendBucketSelectExpr(string $granularity, string $dateColumn = 'sale_date'): array
     {

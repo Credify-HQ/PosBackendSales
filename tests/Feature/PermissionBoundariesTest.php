@@ -1,0 +1,349 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Branch;
+use App\Models\Business;
+use App\Models\DeviceGroup;
+use App\Models\DeviceRegistration;
+use App\Models\Sale;
+use App\Models\User;
+use App\Support\PermissionCatalog;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
+use Tests\TestCase;
+
+/**
+ * Who may give access to whom, and how far a branch-limited role reaches.
+ */
+class PermissionBoundariesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $owner;
+
+    private Business $business;
+
+    private Branch $north;
+
+    private Branch $south;
+
+    /** @var array<string, int> */
+    private array $roles;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->owner = User::factory()->create();
+        $created = $this->as($this->owner)->postJson('/api/businesses', ['name' => 'Corner Store'])->assertCreated();
+        $this->business = Business::findOrFail($created->json('data.business.id'));
+        $this->roles = collect($created->json('data.roles'))->map(fn (array $role): int => $role['id'])->all();
+        $this->north = Branch::factory()->create(['business_id' => $this->business->id]);
+        $this->south = Branch::factory()->create(['business_id' => $this->business->id]);
+    }
+
+    public function test_manager_can_hand_out_every_default_role_except_owner(): void
+    {
+        $manager = $this->member('Manager');
+
+        foreach (['Manager', 'Supervisor', 'Cashier', 'Storekeeper'] as $role) {
+            $this->assign($manager, $this->member(), $role)->assertOk();
+        }
+
+        $this->assign($manager, $this->member(), 'Owner')->assertForbidden();
+        $this->assign($manager, $manager, 'Owner')->assertForbidden();
+    }
+
+    public function test_manager_cannot_add_sensitive_permissions_they_lack_to_a_role(): void
+    {
+        $manager = $this->member('Manager');
+
+        $this->as($manager)->postJson('/api/roles/addpermission', [
+            'role_id' => $this->roles['Manager'],
+            'permission_name' => ['delete products'],
+        ])->assertForbidden()->assertJsonPath('permissions', ['delete products']);
+
+        $this->as($manager)->postJson('/api/roles/addpermission', [
+            'role_id' => $this->roles['Cashier'],
+            'permission_name' => ['view batches'],
+        ])->assertOk();
+    }
+
+    public function test_manager_cannot_change_the_owner_role(): void
+    {
+        $this->as($this->member('Manager'))->postJson('/api/roles/removepermission', [
+            'role_id' => $this->roles['Owner'],
+            'permission_name' => ['view sales'],
+        ])->assertForbidden();
+    }
+
+    public function test_manager_cannot_take_over_deactivate_or_remove_the_owner(): void
+    {
+        $manager = $this->member('Manager');
+        $url = "/api/business-users/{$this->owner->id}";
+
+        $this->as($manager)->putJson("{$url}/set-password", ['password' => 'new-password', 'password_confirmation' => 'new-password'])->assertForbidden();
+        $this->as($manager)->postJson('/api/pin/set', ['user_id' => $this->owner->id, 'pin_code' => '135790'])->assertForbidden();
+        $this->as($manager)->putJson($url, ['is_active' => 0])->assertForbidden();
+        $this->as($manager)->deleteJson($url)->assertForbidden();
+        $this->as($manager)->postJson('/api/roles/remove', ['user_id' => $this->owner->id, 'role_id' => $this->roles['Owner']])->assertForbidden();
+
+        $this->assertNull($this->owner->fresh()->pin_code);
+        $this->assertFalse(Hash::check('new-password', $this->owner->fresh()->password));
+    }
+
+    public function test_owner_cannot_deactivate_themselves_with_zero(): void
+    {
+        $this->as($this->owner)->putJson("/api/business-users/{$this->owner->id}", ['is_active' => 0])->assertStatus(422);
+    }
+
+    public function test_manager_can_still_manage_a_cashier(): void
+    {
+        $manager = $this->member('Manager');
+        $cashier = $this->member('Cashier');
+
+        $this->as($manager)->postJson('/api/pin/set', ['user_id' => $cashier->id, 'pin_code' => '135790'])->assertOk();
+        $this->as($manager)->putJson("/api/business-users/{$cashier->id}/set-password", ['password' => 'new-password', 'password_confirmation' => 'new-password'])->assertOk();
+        $this->as($manager)->putJson("/api/business-users/{$cashier->id}", ['is_active' => false])->assertOk();
+    }
+
+    public function test_password_and_pin_of_someone_in_another_business_cannot_be_changed(): void
+    {
+        // Anyone can be added to a business by email, so this must not open their other businesses.
+        $stranger = User::factory()->create();
+        $this->as($stranger)->postJson('/api/businesses', ['name' => 'Other Shop'])->assertCreated();
+        $this->as($this->owner)->postJson('/api/business-users', ['email' => $stranger->email, 'name' => 'Stranger'])->assertCreated();
+
+        $this->as($this->owner)->putJson("/api/business-users/{$stranger->id}/set-password", [])->assertForbidden();
+        $this->as($this->owner)->postJson('/api/pin/set', ['user_id' => $stranger->id, 'pin_code' => '135790'])->assertForbidden();
+    }
+
+    public function test_branch_manager_can_only_give_access_to_their_branch(): void
+    {
+        $manager = $this->member('Manager', $this->north);
+
+        $this->assign($manager, $this->member(), 'Cashier')->assertForbidden();
+        $this->assign($manager, $this->member(), 'Cashier', $this->south)->assertForbidden();
+        $this->assign($manager, $this->member(), 'Cashier', $this->north)->assertOk();
+        $this->assign($manager, $this->member('Cashier', $this->south), 'Supervisor', $this->north)->assertForbidden();
+
+        $this->as($manager)->postJson('/api/roles/addpermission', [
+            'role_id' => $this->roles['Cashier'],
+            'permission_name' => ['view batches'],
+        ])->assertForbidden();
+
+        $invite = ['email' => 'new@example.test', 'name' => 'New', 'role_ids' => [$this->roles['Cashier']]];
+        $this->as($manager)->postJson('/api/business-users', $invite)->assertForbidden();
+        $this->as($manager)->postJson('/api/business-users', [...$invite, 'branch_id' => $this->north->id])->assertCreated();
+    }
+
+    public function test_a_role_in_one_branch_does_not_carry_into_another(): void
+    {
+        $person = $this->member('Cashier', $this->north);
+        $this->give($person, 'Manager', $this->south);
+
+        // Managers may edit branches, cashiers may not.
+        $this->as($person)->putJson("/api/branches/{$this->south->id}", ['name' => 'South'])->assertOk();
+        $this->as($person)->putJson("/api/branches/{$this->north->id}", ['name' => 'North'])->assertForbidden();
+    }
+
+    public function test_branch_limited_person_sees_the_sales_of_their_branch(): void
+    {
+        $mine = $this->sale($this->north);
+        $this->sale($this->south);
+        $cashier = $this->member('Cashier', $this->north);
+
+        $rows = $this->as($cashier)->getJson('/api/sales')->assertOk()->json('data');
+        $this->assertSame([$mine->id], array_column($rows, 'id'));
+
+        $summary = $this->as($cashier)->getJson('/api/dashboard/summary')->assertOk();
+        $this->assertSame([$mine->id], array_column($summary->json('recent_sales'), 'id'));
+        $this->assertSame(1, $summary->json('counts.branches'));
+    }
+
+    public function test_changing_a_branch_role_to_every_branch_takes_effect(): void
+    {
+        $cashier = $this->member('Cashier', $this->north);
+
+        $this->assign($this->owner, $cashier, 'Cashier')->assertOk();
+
+        $this->assertDatabaseHas('model_has_roles', ['model_id' => $cashier->id, 'role_id' => $this->roles['Cashier'], 'branch_id' => null]);
+    }
+
+    public function test_roles_of_one_business_do_not_leak_into_another_in_one_request(): void
+    {
+        $person = $this->member('Manager');
+        $other = Business::factory()->create(['owner_id' => User::factory()->create()->id]);
+        $person->businesses()->attach($other->id, ['is_active' => true]);
+
+        setPermissionsTeamId($this->business->id);
+        $this->assertTrue($person->hasPermissionTo('manage-pin-codes'));
+        setPermissionsTeamId($other->id);
+        $this->assertFalse($person->hasPermissionTo('manage-pin-codes'));
+    }
+
+    public function test_a_permission_missing_from_the_database_is_refused_not_an_error(): void
+    {
+        $cashier = $this->member('Cashier');
+        Permission::where('name', 'view grn')->delete();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->as($cashier)->getJson('/api/goods-received-notes')->assertForbidden();
+        $this->as($this->owner)->getJson('/api/goods-received-notes')->assertOk();
+    }
+
+    #[DataProvider('tillRoles')]
+    public function test_till_roles_can_do_what_the_till_needs(string $role): void
+    {
+        $person = $this->member($role, $this->north);
+
+        $this->as($person)->getJson('/api/branches')->assertOk()->assertJsonCount(1, 'data');
+        $this->as($person)->getJson('/api/payment-methods')->assertOk();
+        DeviceRegistration::create([
+            'device_id' => 'TILL-1',
+            'business_id' => $this->business->id,
+            'branch_id' => $this->north->id,
+            'group_id' => DeviceGroup::query()->firstOrCreate(['business_id' => $this->business->id, 'branch_id' => $this->north->id, 'code' => 'TILL', 'name' => 'Till'])->id,
+            'device_name' => 'Till',
+            'device_type' => 'web',
+            'status' => 'active',
+        ]);
+        $this->as($person)->postJson('/api/shifts', ['branch_id' => $this->north->id, 'device_id' => 'TILL-1', 'opening_balance' => 0])->assertCreated();
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function tillRoles(): array
+    {
+        return ['cashier' => ['Cashier'], 'supervisor' => ['Supervisor'], 'manager' => ['Manager']];
+    }
+
+    public function test_access_endpoint_follows_role_changes_and_names_the_branch(): void
+    {
+        $cashier = $this->member('Cashier', $this->north);
+
+        $this->as($cashier)->getJson('/api/my-access')->assertOk()
+            ->assertJsonPath('data.0.is_owner', false)
+            ->assertJsonPath('data.0.roles.0.name', 'Cashier')
+            ->assertJsonPath('data.0.roles.0.branch_id', $this->north->id)
+            ->assertJsonCount(1, 'data.0.branches');
+
+        Role::findOrFail($this->roles['Cashier'])->revokePermissionTo('create sales');
+
+        $this->assertNotContains(
+            'create sales',
+            $this->as($cashier)->getJson('/api/my-access')->json('data.0.roles.0.permissions')
+        );
+    }
+
+    public function test_permission_list_describes_each_permission_and_what_the_person_may_give(): void
+    {
+        $rows = collect($this->as($this->member('Manager'))->getJson('/api/permissions')->assertOk()->json('data'))->keyBy('name');
+
+        $this->assertSame('Make sales', $rows['create sales']['label']);
+        $this->assertSame('Sales', $rows['create sales']['group']);
+        $this->assertTrue($rows['create sales']['grantable']);
+        $this->assertFalse($rows['delete products']['grantable']);
+        $this->assertFalse($rows['create-sales']['active']);
+    }
+
+    public function test_owner_role_cannot_be_deleted_or_renamed(): void
+    {
+        $this->as($this->owner)->deleteJson("/api/roles/{$this->roles['Owner']}")->assertStatus(422);
+        $this->as($this->owner)->putJson("/api/roles/{$this->roles['Owner']}", ['name' => 'Boss'])->assertStatus(422);
+    }
+
+    public function test_migration_adds_missing_permissions_without_removing_any(): void
+    {
+        $cashier = Role::findOrFail($this->roles['Cashier']);
+        $cashier->syncPermissions(['view batches']);
+        $custom = Role::query()->create(['name' => 'Auditor', 'guard_name' => 'api', 'business_id' => $this->business->id]);
+
+        $migration = require database_path('migrations/2026_12_22_100000_add_missing_permissions_to_default_roles.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertEqualsCanonicalizing(
+            ['view batches', 'create shift', 'view payment methods', 'view-branches'],
+            $cashier->fresh()->permissions->pluck('name')->all()
+        );
+        $this->assertCount(0, $custom->fresh()->permissions);
+    }
+
+    public function test_catalog_lists_exactly_the_permissions_the_app_checks(): void
+    {
+        $checked = [];
+        foreach (File::allFiles(app_path()) as $file) {
+            $code = php_strip_whitespace($file->getPathname());
+            preg_match_all('/(?:hasPermissionTo|checkPermissionTo)\(\s*\'([^\']+)\'/', $code, $matches);
+            array_push($checked, ...$matches[1]);
+            preg_match_all('/userHasBranchAccess\([^;{]*?, \'([^\']+)\'\)/', $code, $matches);
+            array_push($checked, ...$matches[1]);
+        }
+
+        $this->assertEqualsCanonicalizing(array_values(array_unique($checked)), PermissionCatalog::activeNames());
+    }
+
+    private function as(User $user): static
+    {
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        Sanctum::actingAs(User::findOrFail($user->id));
+
+        return isset($this->business) ? $this->withHeaders(['X-Business-Id' => $this->business->id]) : $this;
+    }
+
+    private function member(?string $role = null, ?Branch $branch = null): User
+    {
+        $user = User::factory()->create();
+        $user->businesses()->attach($this->business->id, ['is_active' => true]);
+        if ($role) {
+            $this->give($user, $role, $branch);
+        }
+
+        return $user;
+    }
+
+    private function give(User $user, string $role, ?Branch $branch = null): void
+    {
+        DB::table('model_has_roles')->insert([
+            'role_id' => $this->roles[$role],
+            'model_type' => User::class,
+            'model_id' => $user->id,
+            'business_id' => $this->business->id,
+            'branch_id' => $branch?->id,
+        ]);
+    }
+
+    private function assign(User $actor, User $target, string $role, ?Branch $branch = null): TestResponse
+    {
+        return $this->as($actor)->postJson('/api/roles/assign', array_filter([
+            'user_id' => $target->id,
+            'role_id' => $this->roles[$role],
+            'branch_id' => $branch?->id,
+        ]));
+    }
+
+    private function sale(Branch $branch): Sale
+    {
+        return Sale::create([
+            'business_id' => $this->business->id,
+            'branch_id' => $branch->id,
+            'user_id' => $this->owner->id,
+            'sale_number' => 'S-'.$branch->id,
+            'subtotal' => 100,
+            'total_amount' => 100,
+            'status' => 'completed',
+            'sale_date' => now(),
+        ]);
+    }
+}

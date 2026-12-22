@@ -3,17 +3,22 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Business;
+use App\Http\Traits\HasBranchAccess;
 use App\Models\User;
+use App\Services\RoleAuthorityService;
+use App\Support\PermissionCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 
 class RolePermissionController extends Controller
 {
-    use \App\Http\Traits\HasBranchAccess;
+    use HasBranchAccess;
+
+    public function __construct(private readonly RoleAuthorityService $authority) {}
 
     // ==================== Permissions ====================
 
@@ -38,15 +43,17 @@ class RolePermissionController extends Controller
             }
         }
 
-        $permissions = Permission::where('guard_name', 'api')
-            ->orderBy('name')
-            ->get()
-            ->map(function (Permission $permission) {
-                return [
-                    'id' => $permission->id,
-                    'name' => $permission->name,
-                ];
-            });
+        $permissions = Permission::where('guard_name', 'api')->orderBy('name')->get();
+        $beyond = isset($business)
+            ? $this->authority->permissionsBeyond($user, $business, $permissions->pluck('name'))
+            : [];
+
+        $permissions = $permissions->map(fn (Permission $permission): array => [
+            'id' => $permission->id,
+            'name' => $permission->name,
+            ...PermissionCatalog::describe($permission->name),
+            'grantable' => ! in_array($permission->name, $beyond, true),
+        ]);
 
         return response()->json(['data' => $permissions]);
     }
@@ -84,7 +91,7 @@ class RolePermissionController extends Controller
             ->where('business_id', $businessId)
             ->with('permissions')
             ->get()
-            ->map(function (Role $role) use ($businessId) {
+            ->map(function (Role $role) use ($businessId, $business, $user) {
                 $usersCount = DB::table('model_has_roles')
                     ->where('role_id', $role->id)
                     ->where('business_id', $businessId)
@@ -96,6 +103,8 @@ class RolePermissionController extends Controller
                     'name' => $role->name,
                     'permissions' => $role->permissions->pluck('name'),
                     'users_count' => $usersCount,
+                    'can_assign' => $this->authority->refuseRole($user, $business, $role) === null,
+                    'can_edit' => $this->authority->refuseRoleEdit($user, $business, $role) === null,
                 ];
             });
 
@@ -143,7 +152,7 @@ class RolePermissionController extends Controller
         }
 
         // Set team context for Spatie permission scoping
-        app()[\Spatie\Permission\PermissionRegistrar::class]->setPermissionsTeamId($businessId);
+        app()[PermissionRegistrar::class]->setPermissionsTeamId($businessId);
 
         // Use query()->create() to bypass Spatie's internal findByParam which
         // incorrectly matches roles with NULL business_id (global/seeded roles).
@@ -155,7 +164,7 @@ class RolePermissionController extends Controller
         ]);
 
         // Clear cached permissions so the new role is recognized
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         if (! empty($data['permissions'])) {
             $permissions = Permission::whereIn('name', $data['permissions'])
@@ -287,7 +296,11 @@ class RolePermissionController extends Controller
         }
 
         // Set team context so Spatie scopes its internal checks to this business
-        app()[\Spatie\Permission\PermissionRegistrar::class]->setPermissionsTeamId($businessId);
+        app()[PermissionRegistrar::class]->setPermissionsTeamId($businessId);
+
+        if ($role->name === PermissionCatalog::OWNER_ROLE && isset($data['name']) && $data['name'] !== $role->name) {
+            return response()->json(['message' => 'The Owner role can\'t be renamed'], 422);
+        }
 
         if (isset($data['name'])) {
             $role->name = $data['name'];
@@ -346,6 +359,10 @@ class RolePermissionController extends Controller
             return response()->json(['message' => 'Only business owners can delete roles'], 403);
         }
 
+        if ($role->name === PermissionCatalog::OWNER_ROLE) {
+            return response()->json(['message' => 'The Owner role can\'t be deleted'], 422);
+        }
+
         // Delete role assignments first to avoid relationship issues
         DB::table('model_has_roles')
             ->where('role_id', $role->id)
@@ -358,7 +375,7 @@ class RolePermissionController extends Controller
             ->delete();
 
         // Clear permission cache before deletion
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         // Delete the role directly from database to avoid Spatie event issues
         DB::table('roles')
@@ -433,13 +450,21 @@ class RolePermissionController extends Controller
             return response()->json(['message' => 'Role not found'], 404);
         }
 
+        $branchId = empty($data['branch_id']) ? null : (int) $data['branch_id'];
+        $refusal = $this->authority->refuseRole($user, $business, $role)
+            ?? $this->authority->refuseUser($user, $business, $targetUser, 'manage-roles')
+            ?? $this->authority->refuseBranch($user, $business, $branchId, 'manage-roles');
+        if ($refusal) {
+            return response()->json(['message' => $refusal], 403);
+        }
+
         // Verify branch belongs to business if provided
         if (! empty($data['branch_id'])) {
             $branch = $business->branches()->where('id', $data['branch_id'])->first();
             if (! $branch) {
                 return response()->json(['message' => 'Branch not found or does not belong to this business'], 422);
             }
-            if (! $this->userHasBranchAccess($user, $businessId, (int) $data['branch_id'])) {
+            if (! $this->userHasBranchAccess($user, $businessId, (int) $data['branch_id'], 'manage-roles')) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
         }
@@ -460,20 +485,20 @@ class RolePermissionController extends Controller
                 'model_type' => User::class,
                 'model_id' => $targetUser->id,
                 'business_id' => $businessId,
-                'branch_id' => $data['branch_id'] ?? null,
+                'branch_id' => $branchId,
             ]);
-        } elseif (! empty($data['branch_id'])) {
-            // Update branch_id if role already assigned
+        } else {
+            // A person holds a role once: for one branch, or for every branch
             DB::table('model_has_roles')
                 ->where('model_type', User::class)
                 ->where('model_id', $targetUser->id)
                 ->where('role_id', $role->id)
                 ->where('business_id', $businessId)
-                ->update(['branch_id' => $data['branch_id']]);
+                ->update(['branch_id' => $branchId]);
         }
 
         // Clear permission cache
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         return response()->json([
             'message' => 'Role assigned to user',
@@ -513,7 +538,8 @@ class RolePermissionController extends Controller
         }
 
         // Check if user is owner or has manage-roles permission
-        if ($business->owner_id !== $user->id && ! $user->hasPermissionTo('manage-roles', 'api', $businessId)) {
+        setPermissionsTeamId($businessId);
+        if ($business->owner_id !== $user->id && ! $user->hasPermissionTo('manage-roles')) {
             return response()->json(['message' => 'You do not have permission to remove roles'], 403);
         }
 
@@ -540,6 +566,12 @@ class RolePermissionController extends Controller
             return response()->json(['message' => 'Role not found'], 404);
         }
 
+        $refusal = $this->authority->refuseRole($user, $business, $role)
+            ?? $this->authority->refuseUser($user, $business, $targetUser, 'manage-roles');
+        if ($refusal) {
+            return response()->json(['message' => $refusal], 403);
+        }
+
         // Remove role using direct DB query (more reliable with teams)
         DB::table('model_has_roles')
             ->where('model_type', User::class)
@@ -549,7 +581,7 @@ class RolePermissionController extends Controller
             ->delete();
 
         // Clear permission cache
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         return response()->json(['message' => 'Role removed from user']);
     }
@@ -596,20 +628,22 @@ class RolePermissionController extends Controller
         }
 
         // Get role IDs for this business
-        $roleIds = DB::table('model_has_roles')
+        $branchByRole = DB::table('model_has_roles')
             ->where('model_type', User::class)
             ->where('model_id', $targetUser->id)
             ->where('business_id', $businessId)
-            ->pluck('role_id');
+            ->pluck('branch_id', 'role_id');
+        $roleIds = $branchByRole->keys();
 
         $roles = Role::whereIn('id', $roleIds)
             ->where('business_id', $businessId)
             ->with('permissions')
             ->get()
-            ->map(function (Role $role) {
+            ->map(function (Role $role) use ($branchByRole) {
                 return [
                     'id' => $role->id,
                     'name' => $role->name,
+                    'branch_id' => $branchByRole[$role->id],
                     'permissions' => $role->permissions->pluck('name'),
                 ];
             });
@@ -689,6 +723,17 @@ class RolePermissionController extends Controller
 
         if (! $role) {
             return response()->json(['message' => 'Role not found in this business'], 404);
+        }
+
+        if ($refusal = $this->authority->refuseRoleEdit($user, $business, $role)) {
+            return response()->json(['message' => $refusal], 403);
+        }
+
+        if ($beyond = $this->authority->permissionsBeyond($user, $business, $data['permission_name'])) {
+            return response()->json([
+                'message' => 'You can only give permissions you have yourself',
+                'permissions' => $beyond,
+            ], 403);
         }
 
         $permissions = Permission::whereIn('name', $data['permission_name'])
@@ -773,6 +818,10 @@ class RolePermissionController extends Controller
             return response()->json(['message' => 'Role not found in this business'], 404);
         }
 
+        if ($refusal = $this->authority->refuseRoleEdit($user, $business, $role)) {
+            return response()->json(['message' => $refusal], 403);
+        }
+
         $permissions = Permission::whereIn('name', $data['permission_name'])
             ->where('guard_name', 'api')
             ->get();
@@ -797,7 +846,7 @@ class RolePermissionController extends Controller
         $role->revokePermissionTo($permissions);
 
         // Clear permission cache
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         return response()->json([
             'message' => 'Permissions removed from role',

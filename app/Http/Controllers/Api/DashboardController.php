@@ -12,6 +12,7 @@ use App\Models\SalesShift;
 use App\Support\ReportingTimezone;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -38,10 +39,15 @@ class DashboardController extends Controller
 
         // v2: revenue must not be summed across sale_items join (that double-counts total_amount).
         // v3: periods follow sales.sale_date in the business timezone.
-        $cacheKey = "dashboard_summary_v3_{$businessId}_{$user->id}";
+        // v4: figures cover only the branches the user may see, so the key carries them.
+        $analyticsBranches = $this->getPermittedBranches($user, $businessId, 'view analytics');
+        $cacheKey = "dashboard_summary_v4_{$businessId}_{$user->id}_".($analyticsBranches->sort()->implode('-') ?: 'all');
         $cached = Cache::get($cacheKey);
 
-        $branchesCount = (int) Branch::where('business_id', $businessId)->count();
+        $visibleBranches = $this->getPermittedBranches($user, $businessId);
+        $branchesCount = (int) Branch::where('business_id', $businessId)
+            ->when($visibleBranches->isNotEmpty(), fn ($q) => $q->whereIn('id', $visibleBranches))
+            ->count();
         $productsCount = (int) Product::where('business_id', $businessId)->count();
 
         $openShiftsCount = 0;
@@ -50,9 +56,9 @@ class DashboardController extends Controller
             if (! $canViewAllShifts && $canViewOwnShifts) {
                 $shiftQuery->where('user_id', $user->id);
             }
-            $accessibleBranches = $user->getBranchesInBusiness($businessId);
+            $accessibleBranches = $this->getPermittedBranches($user, $businessId, ['view all shifts', 'view user shift']);
             if ($accessibleBranches->isNotEmpty()) {
-                $shiftQuery->whereIn('branch_id', $accessibleBranches->pluck('id'));
+                $shiftQuery->whereIn('branch_id', $accessibleBranches);
             }
             $openShiftsCount = (int) $shiftQuery->count();
         }
@@ -60,10 +66,10 @@ class DashboardController extends Controller
         $lowStockCount = 0;
         $outOfStockCount = 0;
         if ($canViewInventory) {
-            $accessibleBranches = $user->getBranchesInBusiness($businessId);
+            $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'view inventory');
             $bpQuery = BranchProduct::query();
             if ($accessibleBranches->isNotEmpty()) {
-                $bpQuery->whereIn('branch_id', $accessibleBranches->pluck('id'));
+                $bpQuery->whereIn('branch_id', $accessibleBranches);
             } else {
                 $bpQuery->whereHas('branch', function ($q) use ($businessId) {
                     $q->where('business_id', $businessId);
@@ -104,23 +110,23 @@ class DashboardController extends Controller
                     $computedAt = Carbon::parse($cached['computed_at']);
                     // Only apply incremental merge when cached snapshot belongs to the current month window.
                     if ($computedAt->greaterThanOrEqualTo($startDate) && $computedAt->lessThanOrEqualTo($endDate)) {
-                        $delta = $this->salesMetricsDelta($businessId, $computedAt, $startDate, $endDate);
+                        $delta = $this->salesMetricsDelta($businessId, $analyticsBranches, $computedAt, $startDate, $endDate);
                         $current = $this->mergePeriodMetrics($cached['analytics']['current'], $delta);
                         $previous = $cached['analytics']['previous'];
                         $comparison = $this->comparison($current, $previous);
                     } else {
-                        $current = $this->salesMetrics($businessId, $startDate, $endDate);
-                        $previous = $this->salesMetrics($businessId, $prevStartDate, $prevEndDate);
+                        $current = $this->salesMetrics($businessId, $analyticsBranches, $startDate, $endDate);
+                        $previous = $this->salesMetrics($businessId, $analyticsBranches, $prevStartDate, $prevEndDate);
                         $comparison = $this->comparison($current, $previous);
                     }
                 } catch (\Throwable $e) {
-                    $current = $this->salesMetrics($businessId, $startDate, $endDate);
-                    $previous = $this->salesMetrics($businessId, $prevStartDate, $prevEndDate);
+                    $current = $this->salesMetrics($businessId, $analyticsBranches, $startDate, $endDate);
+                    $previous = $this->salesMetrics($businessId, $analyticsBranches, $prevStartDate, $prevEndDate);
                     $comparison = $this->comparison($current, $previous);
                 }
             } else {
-                $current = $this->salesMetrics($businessId, $startDate, $endDate);
-                $previous = $this->salesMetrics($businessId, $prevStartDate, $prevEndDate);
+                $current = $this->salesMetrics($businessId, $analyticsBranches, $startDate, $endDate);
+                $previous = $this->salesMetrics($businessId, $analyticsBranches, $prevStartDate, $prevEndDate);
                 $comparison = $this->comparison($current, $previous);
             }
 
@@ -138,8 +144,10 @@ class DashboardController extends Controller
 
         $recentSales = [];
         if ($canViewSales) {
+            $salesBranches = $this->getPermittedBranches($user, $businessId, 'view sales');
             $sales = Sale::query()
                 ->where('business_id', $businessId)
+                ->when($salesBranches->isNotEmpty(), fn ($q) => $q->whereIn('branch_id', $salesBranches))
                 ->orderBy('sale_date', 'desc')
                 ->limit(5)
                 ->get(['id', 'sale_number', 'total_amount', 'status', 'sale_date', 'created_at']);
@@ -175,10 +183,11 @@ class DashboardController extends Controller
         return response()->json($payload);
     }
 
-    private function salesMetrics(int $businessId, Carbon $startDate, Carbon $endDate): array
+    private function salesMetrics(int $businessId, Collection $branches, Carbon $startDate, Carbon $endDate): array
     {
         $totals = DB::table('sales as s')
             ->where('s.business_id', $businessId)
+            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
             ->where('s.status', 'completed')
             ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
             ->selectRaw('COALESCE(SUM(s.total_amount),0) as revenue')
@@ -193,6 +202,7 @@ class DashboardController extends Controller
             })
             ->leftJoin('products as p', 'p.id', '=', 'si.product_id')
             ->where('s.business_id', $businessId)
+            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
             ->where('s.status', 'completed')
             ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
             ->selectRaw('COALESCE(SUM(si.quantity * COALESCE(bp.cost_price, p.base_cost_price, 0)),0) as cost')
@@ -215,12 +225,13 @@ class DashboardController extends Controller
         ];
     }
 
-    private function salesMetricsDelta(int $businessId, Carbon $since, Carbon $periodStart, Carbon $endDate): array
+    private function salesMetricsDelta(int $businessId, Collection $branches, Carbon $since, Carbon $periodStart, Carbon $endDate): array
     {
         // Delta scan: sales received after the last computed_at (created_at) whose own
         // sale_date falls in the period, so offline sales uploaded late are still counted.
         $totals = DB::table('sales as s')
             ->where('s.business_id', $businessId)
+            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
             ->where('s.status', 'completed')
             ->where('s.created_at', '>', $since->copy()->utc()->format('Y-m-d H:i:s'))
             ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($periodStart, $endDate))
@@ -236,6 +247,7 @@ class DashboardController extends Controller
             })
             ->leftJoin('products as p', 'p.id', '=', 'si.product_id')
             ->where('s.business_id', $businessId)
+            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
             ->where('s.status', 'completed')
             ->where('s.created_at', '>', $since->copy()->utc()->format('Y-m-d H:i:s'))
             ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($periodStart, $endDate))

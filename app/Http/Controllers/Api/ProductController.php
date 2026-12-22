@@ -8,6 +8,7 @@ use App\Models\Branch;
 use App\Models\BranchProduct;
 use App\Models\Product;
 use App\Services\BranchProductService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -77,7 +78,7 @@ class ProductController extends Controller
             $branchId = $request->input('branch_id');
 
             // Verify user has access to this branch
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view products')) {
                 return response()->json([
                     'message' => 'You do not have access to this branch',
                 ], 403);
@@ -207,7 +208,7 @@ class ProductController extends Controller
                 return response()->json(['message' => 'Branch not found'], 404);
             }
 
-            if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId, ['manage branch products', 'manage inventory'])) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
         }
@@ -309,7 +310,7 @@ class ProductController extends Controller
         }
 
         $branchId = $request->input('branch_id');
-        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if ($branchId && ! $this->userHasBranchAccess($user, $businessId, $branchId, 'view products')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -466,7 +467,7 @@ class ProductController extends Controller
     public function indexUnits(Request $request, int $id)
     {
         $product = $this->getProductForBusiness($request, $id, 'view products');
-        if ($product instanceof \Illuminate\Http\JsonResponse) {
+        if ($product instanceof JsonResponse) {
             return $product;
         }
 
@@ -481,7 +482,7 @@ class ProductController extends Controller
     public function storeUnit(Request $request, int $id)
     {
         $product = $this->getProductForBusiness($request, $id, 'manage branch products');
-        if ($product instanceof \Illuminate\Http\JsonResponse) {
+        if ($product instanceof JsonResponse) {
             return $product;
         }
 
@@ -503,7 +504,7 @@ class ProductController extends Controller
     public function updateUnit(Request $request, int $id, int $unitId)
     {
         $product = $this->getProductForBusiness($request, $id, 'manage branch products');
-        if ($product instanceof \Illuminate\Http\JsonResponse) {
+        if ($product instanceof JsonResponse) {
             return $product;
         }
 
@@ -530,7 +531,7 @@ class ProductController extends Controller
     public function destroyUnit(Request $request, int $id, int $unitId)
     {
         $product = $this->getProductForBusiness($request, $id, 'manage branch products');
-        if ($product instanceof \Illuminate\Http\JsonResponse) {
+        if ($product instanceof JsonResponse) {
             return $product;
         }
 
@@ -547,7 +548,7 @@ class ProductController extends Controller
     /**
      * Get product for current business and permission; return JSON error response or Product.
      */
-    private function getProductForBusiness(Request $request, int $productId, string $permission): Product|\Illuminate\Http\JsonResponse
+    private function getProductForBusiness(Request $request, int $productId, string $permission): Product|JsonResponse
     {
         $user = $request->user();
         $businessId = $request->header('X-Business-Id') ?? $request->input('business_id') ?? $request->input('current_business_id');
@@ -647,7 +648,7 @@ class ProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'], 'manage branch products')) {
             return response()->json([
                 'message' => 'You do not have access to this branch',
             ], 403);
@@ -735,7 +736,7 @@ class ProductController extends Controller
         }
 
         // Verify user has access to this branch
-        if (! $this->userHasBranchAccess($user, $businessId, $request->input('branch_id'))) {
+        if (! $this->userHasBranchAccess($user, $businessId, $request->input('branch_id'), 'manage branch products')) {
             return response()->json([
                 'message' => 'You do not have access to this branch',
             ], 403);
@@ -813,7 +814,7 @@ class ProductController extends Controller
 
     //     if ($branchId) {
     //         // Verify user has access to this branch
-    //         if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+    //         if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'manage branch products')) {
     //             return response()->json([
     //                 'message' => 'You do not have access to this branch',
     //             ], 403);
@@ -949,7 +950,7 @@ class ProductController extends Controller
         }
 
         // Check if user has access to this specific branch
-        if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view products')) {
             return response()->json([
                 'message' => 'You do not have access to this branch',
             ], 403);

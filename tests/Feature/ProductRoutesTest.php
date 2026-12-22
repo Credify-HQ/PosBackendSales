@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
 class ProductRoutesTest extends TestCase
@@ -85,7 +86,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_list_products_with_permission(): void
     {
         $this->role->givePermissionTo('view products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $response = $this->actingAs($this->user, 'sanctum')
@@ -97,6 +98,9 @@ class ProductRoutesTest extends TestCase
 
     public function test_cannot_list_products_without_permission(): void
     {
+        // The owner always has access, so check someone who isn't the owner.
+        $this->business->update(['owner_id' => User::factory()->create()->id]);
+
         $response = $this->actingAs($this->user, 'sanctum')
             ->getJson('/api/products?current_business_id='.$this->business->id);
 
@@ -106,7 +110,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_create_product_with_permission(): void
     {
         $this->role->givePermissionTo('create products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $data = [
@@ -158,7 +162,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_view_product_with_permission(): void
     {
         $this->role->givePermissionTo('view products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $product = Product::create([
@@ -184,7 +188,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_update_product_with_permission(): void
     {
         $this->role->givePermissionTo('edit products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $product = Product::create([
@@ -236,7 +240,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_delete_product_with_permission(): void
     {
         $this->role->givePermissionTo('delete products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $product = Product::create([
@@ -279,7 +283,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_add_product_to_branch(): void
     {
         $this->role->givePermissionTo('manage branch products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $product = Product::create([
@@ -313,7 +317,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_remove_product_from_branch(): void
     {
         $this->role->givePermissionTo('manage branch products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $product = Product::create([
@@ -345,7 +349,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_filter_products_by_category(): void
     {
         $this->role->givePermissionTo('view products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $category = ProductCategory::create([
@@ -384,7 +388,7 @@ class ProductRoutesTest extends TestCase
     public function test_can_search_products(): void
     {
         $this->role->givePermissionTo('view products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         Product::create([
@@ -416,7 +420,7 @@ class ProductRoutesTest extends TestCase
     public function test_product_includes_branch_data_when_branch_id_provided(): void
     {
         $this->role->givePermissionTo('view products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $product = Product::create([
@@ -468,7 +472,7 @@ class ProductRoutesTest extends TestCase
     public function test_cannot_access_other_business_products(): void
     {
         $this->role->givePermissionTo('view products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         // Create another business
@@ -495,7 +499,7 @@ class ProductRoutesTest extends TestCase
     public function test_validates_required_fields_on_create(): void
     {
         $this->role->givePermissionTo('create products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $data = [
@@ -512,7 +516,7 @@ class ProductRoutesTest extends TestCase
     public function test_validates_unique_sku(): void
     {
         $this->role->givePermissionTo('create products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         Product::create([
@@ -573,7 +577,7 @@ class ProductRoutesTest extends TestCase
             'branch_id' => $this->branch->id,
         ]);
 
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         // Try to add product to other branch (should fail)
@@ -593,7 +597,7 @@ class ProductRoutesTest extends TestCase
     public function test_user_can_add_product_to_accessible_branch(): void
     {
         $this->role->givePermissionTo('manage branch products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         $product = Product::create([
@@ -621,7 +625,7 @@ class ProductRoutesTest extends TestCase
             'branch_id' => $this->branch->id,
         ]);
 
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         // Try to add product to main branch (should succeed)
@@ -680,7 +684,7 @@ class ProductRoutesTest extends TestCase
             'branch_id' => $this->branch->id,
         ]);
 
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         // Try to remove product from other branch (should fail)
@@ -720,7 +724,7 @@ class ProductRoutesTest extends TestCase
             'branch_id' => $this->branch->id,
         ]);
 
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         // Try to filter by other branch (should fail)
@@ -734,7 +738,7 @@ class ProductRoutesTest extends TestCase
     public function test_business_wide_role_can_access_all_branches(): void
     {
         $this->role->givePermissionTo('manage branch products');
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
         setPermissionsTeamId($this->business->id);
 
         // Create another branch

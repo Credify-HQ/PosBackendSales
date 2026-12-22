@@ -49,7 +49,7 @@ class SeedController extends Controller
                 'message' => 'Branch not found or does not belong to business.',
             ], 422);
         }
-        if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId, 'create products')) {
             return response()->json([
                 'message' => 'You do not have access to this branch.',
             ], 403);

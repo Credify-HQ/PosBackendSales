@@ -15,9 +15,13 @@ trait HasBranchAccess
      * 2. Checks if the user has a business-wide role (branch_id IS NULL in model_has_roles) -> full access.
      * 3. Checks if the user has a branch-specific role for the target branch.
      *
+     * Pass the permissions the action needs, and the user must hold at least one of them
+     * in this branch. Without them, a role in any other branch would be enough.
+     *
      * @param  mixed  $user
+     * @param  string|list<string>|null  $permissions
      */
-    protected function userHasBranchAccess($user, int $businessId, int $branchId): bool
+    protected function userHasBranchAccess($user, int $businessId, int $branchId, string|array|null $permissions = null): bool
     {
         // Verify the branch belongs to the business
         $branchBelongsToBusiness = Branch::where('id', $branchId)
@@ -26,6 +30,16 @@ trait HasBranchAccess
 
         if (! $branchBelongsToBusiness) {
             return false;
+        }
+
+        if ($user->ownsBusiness($businessId)) {
+            return true;
+        }
+
+        if ($permissions !== null) {
+            $branches = $user->branchesWithPermission($businessId, (array) $permissions);
+
+            return $branches === null || $branches->contains($branchId);
         }
 
         // Check for business-wide role (branch_id IS NULL)
@@ -76,10 +90,24 @@ trait HasBranchAccess
      * Returns an empty collection if the user has business-wide access (no branch restrictions).
      * Returns a collection of branch IDs if the user has branch-specific roles only.
      *
+     * Pass the permissions the list needs to get only the branches where the user holds one of them.
+     *
      * @param  mixed  $user
+     * @param  string|list<string>|null  $permissions
      */
-    protected function getPermittedBranches($user, int $businessId): Collection
+    protected function getPermittedBranches($user, int $businessId, string|array|null $permissions = null): Collection
     {
+        if ($user->ownsBusiness($businessId)) {
+            return collect([]);
+        }
+
+        if ($permissions !== null) {
+            $branches = $user->branchesWithPermission($businessId, (array) $permissions);
+
+            // Branch 0 does not exist: "no branch at all" must not read as "every branch".
+            return $branches === null ? collect([]) : ($branches->isEmpty() ? collect([0]) : $branches);
+        }
+
         // Check if user has a business-wide role (no branch_id)
         $hasBusinessWideRole = \DB::table('model_has_roles')
             ->where('model_type', get_class($user))

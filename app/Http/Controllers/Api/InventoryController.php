@@ -63,7 +63,7 @@ class InventoryController extends Controller
             $branchId = $request->input('branch_id');
 
             // Verify user has access to this branch
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view inventory')) {
                 return response()->json([
                     'message' => 'You do not have access to this branch',
                 ], 403);
@@ -72,7 +72,7 @@ class InventoryController extends Controller
             $query->where('branch_id', $branchId);
         } else {
             // If no branch specified, filter by accessible branches
-            $accessibleBranches = $user->getBranchesInBusiness($businessId);
+            $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'view inventory');
             if ($accessibleBranches->isNotEmpty()) {
                 $query->whereIn('branch_id', $accessibleBranches);
             }
@@ -216,7 +216,7 @@ class InventoryController extends Controller
         }
 
         // Verify user has access to the branch
-        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, $businessId, $data['branch_id'], ['manage inventory', 'adjust inventory'])) {
             return response()->json([
                 'message' => 'You do not have access to this branch',
             ], 403);
@@ -230,7 +230,7 @@ class InventoryController extends Controller
                 ], 422);
             }
 
-            if (! $this->userHasBranchAccess($user, $businessId, $data['related_branch_id'])) {
+            if (! $this->userHasBranchAccess($user, $businessId, $data['related_branch_id'], ['manage inventory', 'adjust inventory'])) {
                 return response()->json([
                     'message' => 'You do not have access to the related branch',
                 ], 403);
@@ -510,7 +510,7 @@ class InventoryController extends Controller
         }
 
         // Verify branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $transaction->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $transaction->branch_id, 'view inventory')) {
             return response()->json([
                 'message' => 'You do not have access to this branch',
             ], 403);
@@ -555,7 +555,7 @@ class InventoryController extends Controller
 
         if ($branchId) {
             // Verify user has access to this branch
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view inventory')) {
                 return response()->json([
                     'message' => 'You do not have access to this branch',
                 ], 403);
@@ -564,7 +564,7 @@ class InventoryController extends Controller
             $query = BranchProduct::where('branch_id', $branchId);
         } else {
             // Get accessible branches
-            $accessibleBranches = $user->getBranchesInBusiness($businessId);
+            $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'view inventory');
             if ($accessibleBranches->isNotEmpty()) {
                 $query = BranchProduct::whereIn('branch_id', $accessibleBranches);
             } else {
@@ -600,7 +600,7 @@ class InventoryController extends Controller
      */
     private function normalizeQuantity(string $type, float $quantity): float
     {
-        $quantity = \App\Support\Quantity::normalize($quantity);
+        $quantity = Quantity::normalize($quantity);
         $stockInTypes = ['purchase', 'transfer_in', 'return', 'initial'];
         $stockOutTypes = ['sale', 'transfer_out', 'damage'];
 

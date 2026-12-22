@@ -44,14 +44,14 @@ class DeviceGroupController extends Controller
         // Branch filtering + access
         if ($request->filled('branch_id')) {
             $branchId = (int) $request->input('branch_id');
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view device groups')) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
         } else {
-            $accessibleBranches = $user->getBranchesInBusiness($businessId);
+            $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'view device groups');
             if ($accessibleBranches->isNotEmpty()) {
-                $ids = $accessibleBranches->pluck('id')->all();
+                $ids = $accessibleBranches->all();
                 $query->where(function ($q) use ($ids) {
                     $q->whereNull('branch_id')->orWhereIn('branch_id', $ids);
                 });
@@ -110,7 +110,7 @@ class DeviceGroupController extends Controller
         ]);
 
         if (! empty($validated['branch_id'])) {
-            if (! $this->userHasBranchAccess($user, $businessId, (int) $validated['branch_id'])) {
+            if (! $this->userHasBranchAccess($user, $businessId, (int) $validated['branch_id'], 'view device groups')) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
         }
@@ -195,7 +195,7 @@ class DeviceGroupController extends Controller
         $validated = $request->validated();
 
         if (! empty($validated['branch_id'])) {
-            if (! $this->userHasBranchAccess($user, $businessId, (int) $validated['branch_id'])) {
+            if (! $this->userHasBranchAccess($user, $businessId, (int) $validated['branch_id'], 'manage device groups')) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
         }
@@ -239,7 +239,7 @@ class DeviceGroupController extends Controller
             ->withCount('devices')
             ->findOrFail($id);
 
-        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id)) {
+        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id, 'view device groups')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -290,13 +290,13 @@ class DeviceGroupController extends Controller
 
         $group = DeviceGroup::query()->forBusiness($businessId)->findOrFail($id);
 
-        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id)) {
+        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id, 'manage device groups')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
         $validated = $request->validated();
         if (array_key_exists('branch_id', $validated) && $validated['branch_id'] !== null) {
-            if (! $this->userHasBranchAccess($user, $businessId, (int) $validated['branch_id'])) {
+            if (! $this->userHasBranchAccess($user, $businessId, (int) $validated['branch_id'], 'manage device groups')) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
         }
@@ -331,7 +331,7 @@ class DeviceGroupController extends Controller
 
         $group = DeviceGroup::query()->forBusiness($businessId)->findOrFail($id);
 
-        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id)) {
+        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id, 'manage device groups')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -367,7 +367,7 @@ class DeviceGroupController extends Controller
         ]);
 
         $group = DeviceGroup::query()->forBusiness($businessId)->findOrFail($id);
-        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id)) {
+        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id, 'assign device to group')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -380,7 +380,7 @@ class DeviceGroupController extends Controller
             return response()->json(['message' => 'Device not found for this business'], 404);
         }
 
-        if ($device->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $device->branch_id)) {
+        if ($device->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $device->branch_id, 'assign device to group')) {
             return response()->json(['message' => 'Unauthorized access to this device branch'], 403);
         }
 
@@ -417,7 +417,7 @@ class DeviceGroupController extends Controller
         ]);
 
         $group = DeviceGroup::query()->forBusiness($businessId)->findOrFail($id);
-        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id)) {
+        if ($group->branch_id !== null && ! $this->userHasBranchAccess($user, $businessId, (int) $group->branch_id, 'assign device to group')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 

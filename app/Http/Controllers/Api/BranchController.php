@@ -43,7 +43,7 @@ class BranchController extends Controller
         }
 
         // Get user's accessible branches
-        $accessibleBranches = $user->getBranchesInBusiness($businessId);
+        $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'view-branches');
 
         // If user has specific branch assignments, only show those branches
         $query = Branch::where('business_id', $businessId);
@@ -198,7 +198,7 @@ class BranchController extends Controller
         }
 
         // Check if user has access to this specific branch
-        $accessibleBranches = $user->getBranchesInBusiness($businessId);
+        $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'view-branches');
         if ($accessibleBranches->isNotEmpty() && ! $accessibleBranches->contains($id)) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
@@ -261,7 +261,7 @@ class BranchController extends Controller
         }
 
         // Verify branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $id, 'manage-branches')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -342,7 +342,7 @@ class BranchController extends Controller
         }
 
         // Verify branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $id, 'manage-branches')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -383,7 +383,7 @@ class BranchController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $permittedBranchIds = $user->getBranchesInBusiness($businessId);
+        $permittedBranchIds = $this->getPermittedBranches($user, $businessId, 'manage-branches');
         if ($permittedBranchIds->isEmpty()) {
             $permittedBranchIds = Branch::where('business_id', $businessId)->pluck('id');
         }

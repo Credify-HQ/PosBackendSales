@@ -54,9 +54,9 @@ class QuickSaleController extends Controller
         ])->forBusiness($businessId);
 
         // Filter by accessible branches
-        $accessibleBranches = $user->getBranchesInBusiness($businessId);
+        $accessibleBranches = $this->getPermittedBranches($user, $businessId, ['request quick sale', 'approve quick sale']);
         if ($accessibleBranches->isNotEmpty()) {
-            $query->whereIn('branch_id', $accessibleBranches->pluck('id'));
+            $query->whereIn('branch_id', $accessibleBranches);
         }
 
         // If user can only request (not approve), show only their requests
@@ -71,7 +71,7 @@ class QuickSaleController extends Controller
 
         if ($request->filled('branch_id')) {
             $branchId = $request->branch_id;
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['request quick sale', 'approve quick sale'])) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
@@ -137,7 +137,7 @@ class QuickSaleController extends Controller
         }
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $validated['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, $businessId, $validated['branch_id'], ['request quick sale', 'approve quick sale'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -351,7 +351,7 @@ class QuickSaleController extends Controller
         ])->forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id, ['request quick sale', 'approve quick sale'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -404,7 +404,7 @@ class QuickSaleController extends Controller
         $quickSale = QuickSale::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id, 'approve quick sale')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -531,7 +531,7 @@ class QuickSaleController extends Controller
         $quickSale = QuickSale::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id, 'approve quick sale')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -602,7 +602,7 @@ class QuickSaleController extends Controller
         $quickSale = QuickSale::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $quickSale->branch_id, 'approve quick sale')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 

@@ -65,7 +65,7 @@ class SaleReturnController extends Controller
             'date' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $branchId = (int) $validated['branch_id'];
-        if (! $this->userHasBranchAccess($user, $business->id, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $business->id, $branchId, ['create sales', 'manage sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -121,7 +121,7 @@ class SaleReturnController extends Controller
             ->where('business_id', $business->id)
             ->with(['items', 'customer', 'user:id,name', 'payments.paymentMethod'])
             ->find($id);
-        if (! $sale || ! $this->userHasBranchAccess($user, $business->id, (int) $sale->branch_id)) {
+        if (! $sale || ! $this->userHasBranchAccess($user, $business->id, (int) $sale->branch_id, ['create sales', 'manage sales'])) {
             return response()->json(['message' => 'Sale not found'], 404);
         }
 
@@ -193,7 +193,7 @@ class SaleReturnController extends Controller
             ->where('business_id', $business->id)
             ->with('items')
             ->find($validated['sale_id']);
-        if (! $sale || ! $this->userHasBranchAccess($user, $business->id, (int) $sale->branch_id)) {
+        if (! $sale || ! $this->userHasBranchAccess($user, $business->id, (int) $sale->branch_id, ['create sales', 'manage sales'])) {
             return response()->json(['message' => 'Sale not found'], 404);
         }
         if ($sale->sale_type === SaleReturns::TYPE) {
@@ -389,7 +389,7 @@ class SaleReturnController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        if (! empty($validated['branch_id']) && ! $this->userHasBranchAccess($user, $business->id, (int) $validated['branch_id'])) {
+        if (! empty($validated['branch_id']) && ! $this->userHasBranchAccess($user, $business->id, (int) $validated['branch_id'], ['view sales', 'manage sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 

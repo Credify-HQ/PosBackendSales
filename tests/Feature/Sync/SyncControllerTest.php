@@ -4,9 +4,11 @@ namespace Tests\Feature\Sync;
 
 use App\Models\Branch;
 use App\Models\BranchProduct;
+use App\Models\BranchProductPriceChange;
 use App\Models\Business;
 use App\Models\Customer;
 use App\Models\DeviceRegistration;
+use App\Models\InventoryTransaction;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductBatch;
@@ -17,7 +19,11 @@ use App\Models\SalesShift;
 use App\Models\SyncSession;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 use Tests\Traits\SeedsPermissions;
@@ -184,7 +190,7 @@ class SyncControllerTest extends TestCase
         // Branch product must exist before last_sync_at to appear in "updated" (created_at <= since, updated_at > since)
         $branchProduct = BranchProduct::where('branch_id', $this->branch->id)->first();
         $this->assertNotNull($branchProduct);
-        \Illuminate\Support\Facades\DB::table('branch_products')->where('id', $branchProduct->id)->update([
+        DB::table('branch_products')->where('id', $branchProduct->id)->update([
             'created_at' => now()->subHours(2),
         ]);
         $branchProduct->refresh();
@@ -281,7 +287,7 @@ class SyncControllerTest extends TestCase
 
         $branchProduct = BranchProduct::where('branch_id', $this->branch->id)->first();
         $this->ageCatalog();
-        \Illuminate\Support\Facades\DB::table('branch_products')->where('id', $branchProduct->id)->update([
+        DB::table('branch_products')->where('id', $branchProduct->id)->update([
             'shelf_quantity' => 42,
             'updated_at' => now()->subSeconds(20),
         ]);
@@ -310,11 +316,11 @@ class SyncControllerTest extends TestCase
         $branchProduct = BranchProduct::where('branch_id', $this->branch->id)->first();
         $category = ProductCategory::where('business_id', $this->business->id)->first();
         $this->ageCatalog();
-        \Illuminate\Support\Facades\DB::table('products')->update(['category_id' => null]);
-        \Illuminate\Support\Facades\DB::table('products')->where('id', $branchProduct->product_id)->update([
+        DB::table('products')->update(['category_id' => null]);
+        DB::table('products')->where('id', $branchProduct->product_id)->update([
             'category_id' => $category->id,
         ]);
-        \Illuminate\Support\Facades\DB::table('product_categories')->where('id', $category->id)->update([
+        DB::table('product_categories')->where('id', $category->id)->update([
             'name' => 'Drinks',
             'updated_at' => now(),
         ]);
@@ -377,7 +383,7 @@ class SyncControllerTest extends TestCase
         $this->createTestData();
 
         $start = now()->startOfSecond();
-        \Illuminate\Support\Carbon::setTestNow($start);
+        Carbon::setTestNow($start);
         $first = $this->postJson('/api/sync/pull', [
             'last_sync_at' => now()->subYear()->toIso8601String(),
             'entities' => ['products'],
@@ -392,7 +398,7 @@ class SyncControllerTest extends TestCase
 
         // Later pages run minutes after the first one started
         $page = $first;
-        \Illuminate\Support\Carbon::setTestNow($start->copy()->addMinutes(5));
+        Carbon::setTestNow($start->copy()->addMinutes(5));
         while ($page->json('has_more')) {
             $page = $this->postJson('/api/sync/pull', [
                 'last_sync_at' => $start->copy()->subYear()->toIso8601String(),
@@ -406,7 +412,7 @@ class SyncControllerTest extends TestCase
             ]);
             $page->assertOk();
         }
-        \Illuminate\Support\Carbon::setTestNow();
+        Carbon::setTestNow();
 
         $this->assertSame($start->toIso8601String(), $page->json('server_timestamp'));
     }
@@ -420,11 +426,11 @@ class SyncControllerTest extends TestCase
         $branchProduct = BranchProduct::where('branch_id', $this->branch->id)->first();
         $this->assertNotNull($branchProduct);
 
-        \Illuminate\Support\Facades\DB::table('branch_products')->where('id', $branchProduct->id)->update([
+        DB::table('branch_products')->where('id', $branchProduct->id)->update([
             'created_at' => now()->subDays(3),
             'updated_at' => now()->subDays(3),
         ]);
-        \Illuminate\Support\Facades\DB::table('products')->where('id', $branchProduct->product_id)->update([
+        DB::table('products')->where('id', $branchProduct->product_id)->update([
             'barcode' => '5901234123457',
             'updated_at' => now(),
         ]);
@@ -455,7 +461,7 @@ class SyncControllerTest extends TestCase
         $paymentMethod = PaymentMethod::factory()->create(['business_id' => $this->business->id]);
 
         // Item added yesterday at 50; the price went up to 60 an hour ago
-        \Illuminate\Support\Carbon::setTestNow(now()->subDay());
+        Carbon::setTestNow(now()->subDay());
         $branchProduct = BranchProduct::create([
             'branch_id' => $this->branch->id,
             'product_id' => $product->id,
@@ -463,9 +469,9 @@ class SyncControllerTest extends TestCase
             'cost_price' => 25.00,
             'selling_price' => 50.00,
         ]);
-        \Illuminate\Support\Carbon::setTestNow(now()->addDay()->subHour());
+        Carbon::setTestNow(now()->addDay()->subHour());
         $branchProduct->update(['selling_price' => 60.00]);
-        \Illuminate\Support\Carbon::setTestNow();
+        Carbon::setTestNow();
 
         $push = function (float $tillPrice, string $soldAt) use ($device, $shift, $product, $paymentMethod) {
             $saleNumber = 'SALE-OFFLINE-'.Str::random(6);
@@ -498,7 +504,7 @@ class SyncControllerTest extends TestCase
                 'X-Device-Id' => $device->device_id,
             ])->assertOk();
 
-            return \App\Models\Sale::where('sale_number', $saleNumber)->firstOrFail()->items()->first();
+            return Sale::where('sale_number', $saleNumber)->firstOrFail()->items()->first();
         };
 
         // Sold offline 2 hours ago at the old price: recorded at what the customer paid
@@ -512,10 +518,10 @@ class SyncControllerTest extends TestCase
         $this->assertArrayNotHasKey('priced_at_sale_time', $unknown->metadata ?? []);
 
         // An old price from long before the sale is not accepted either
-        \App\Models\BranchProductPriceChange::where('branch_product_id', $branchProduct->id)
+        BranchProductPriceChange::where('branch_product_id', $branchProduct->id)
             ->where('price', 50)
             ->update(['effective_from' => now()->subDays(10)]);
-        \App\Models\BranchProductPriceChange::where('branch_product_id', $branchProduct->id)
+        BranchProductPriceChange::where('branch_product_id', $branchProduct->id)
             ->where('price', 60)
             ->update(['effective_from' => now()->subDays(5)]);
         $tooOld = $push(50.00, now()->subMinutes(10)->toIso8601String());
@@ -540,7 +546,7 @@ class SyncControllerTest extends TestCase
         $product->update(['base_selling_price' => 35]);
         $branchProduct->fresh()->update(['discount_type' => 'fixed', 'discount_amount' => 5]);
 
-        $prices = \App\Models\BranchProductPriceChange::where('branch_product_id', $branchProduct->id)
+        $prices = BranchProductPriceChange::where('branch_product_id', $branchProduct->id)
             ->orderBy('id')
             ->get()
             ->map(fn ($row) => [(float) $row->price, (float) $row->full_price])
@@ -1382,6 +1388,9 @@ class SyncControllerTest extends TestCase
     /** @test */
     public function it_requires_sync_data_permission_for_online_devices()
     {
+        // The owner always has access, so check someone who isn't the owner.
+        $this->business->update(['owner_id' => User::factory()->create()->id]);
+
         $this->user->revokePermissionTo('sync data');
 
         $response = $this->getJson('/api/sync/online-devices', [
@@ -1513,7 +1522,7 @@ class SyncControllerTest extends TestCase
         $this->assertNotNull($sale);
         $this->assertEquals(5, (float) $sale->items()->first()->quantity);
 
-        $transaction = \App\Models\InventoryTransaction::where('reference_number', $sale->sale_number)->where('type', 'sale')->first();
+        $transaction = InventoryTransaction::where('reference_number', $sale->sale_number)->where('type', 'sale')->first();
         $this->assertEquals(-5, (float) $transaction->quantity);
         $this->assertEquals(0, (float) $transaction->quantity_after);
         $this->assertEquals(2, $transaction->meta_data['stock_shortfall']['shortfall_quantity']);
@@ -1568,7 +1577,7 @@ class SyncControllerTest extends TestCase
 
         $response->assertOk()->assertJsonPath('results.sales.accepted', 1);
         $saleId = collect($response->json('results.sales.mappings'))->first()['server_id'];
-        $this->assertSame('2026-10-12 23:30:00', \Illuminate\Support\Facades\DB::table('sales')->where('id', $saleId)->value('sale_date'));
+        $this->assertSame('2026-10-12 23:30:00', DB::table('sales')->where('id', $saleId)->value('sale_date'));
     }
 
     public function test_synced_sale_without_branch_product_is_still_rejected(): void
@@ -1639,7 +1648,7 @@ class SyncControllerTest extends TestCase
         $this->assertEquals(0, (float) $shift->variance);
     }
 
-    private function pushSale(DeviceRegistration $device, SalesShift $shift, int $productId, float $quantity, ?int $batchId = null, ?string $saleDate = null): \Illuminate\Testing\TestResponse
+    private function pushSale(DeviceRegistration $device, SalesShift $shift, int $productId, float $quantity, ?int $batchId = null, ?string $saleDate = null): TestResponse
     {
         $paymentMethod = PaymentMethod::factory()->create(['business_id' => $this->business->id]);
         $item = ['product_id' => $productId, 'quantity' => $quantity];
@@ -1704,13 +1713,13 @@ class SyncControllerTest extends TestCase
     protected function ageCatalog(): void
     {
         $old = now()->subDays(3);
-        \Illuminate\Support\Facades\DB::table('branch_products')->update(['created_at' => $old, 'updated_at' => $old]);
-        \Illuminate\Support\Facades\DB::table('products')->update(['updated_at' => $old]);
-        \Illuminate\Support\Facades\DB::table('product_categories')->update(['updated_at' => $old]);
+        DB::table('branch_products')->update(['created_at' => $old, 'updated_at' => $old]);
+        DB::table('products')->update(['updated_at' => $old]);
+        DB::table('product_categories')->update(['updated_at' => $old]);
     }
 
     /**
-     * @return array{changed: \Illuminate\Support\Collection, deleted: \Illuminate\Support\Collection}
+     * @return array{changed: Collection, deleted: Collection}
      */
     protected function pullProductsSince($since, $device): array
     {

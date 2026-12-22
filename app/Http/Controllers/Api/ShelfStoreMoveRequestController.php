@@ -49,12 +49,12 @@ class ShelfStoreMoveRequestController extends Controller
 
         if ($request->filled('branch_id')) {
             $branchId = (int) $request->input('branch_id');
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['request shelf store move', 'approve shelf store move'])) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
         } else {
-            $permittedBranches = $this->getPermittedBranches($user, $businessId);
+            $permittedBranches = $this->getPermittedBranches($user, $businessId, ['request shelf store move', 'approve shelf store move']);
             if ($permittedBranches->isNotEmpty()) {
                 $query->whereIn('branch_id', $permittedBranches);
             }
@@ -132,7 +132,7 @@ class ShelfStoreMoveRequestController extends Controller
             return response()->json(['message' => 'Branch product not found or does not belong to this business'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchProduct->branch_id, 'request shelf store move')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -212,7 +212,7 @@ class ShelfStoreMoveRequestController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $moveRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $moveRequest->branch_id, ['request shelf store move', 'approve shelf store move'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -256,7 +256,7 @@ class ShelfStoreMoveRequestController extends Controller
             return response()->json(['message' => 'Request not found or not pending'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $moveRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $moveRequest->branch_id, 'approve shelf store move')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -272,7 +272,6 @@ class ShelfStoreMoveRequestController extends Controller
         }
 
         $approvedQuantity = (int) ($request->input('quantity') ?? $moveRequest->quantity);
-        
 
         $branchProduct = $moveRequest->branchProduct;
 
@@ -359,7 +358,7 @@ class ShelfStoreMoveRequestController extends Controller
             return response()->json(['message' => 'Request not found or not pending'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $moveRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $moveRequest->branch_id, 'approve shelf store move')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 

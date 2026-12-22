@@ -21,7 +21,9 @@ use App\Support\BusinessQuantityPolicy;
 use App\Support\BusinessSettings;
 use App\Support\Quantity;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Str;
 
@@ -61,7 +63,7 @@ class SaleController extends Controller
         }
 
         // Get accessible branches
-        $accessibleBranches = $user->getBranchesInBusiness($businessId);
+        $accessibleBranches = $this->getPermittedBranches($user, $businessId, 'view sales');
 
         $aggregateQuery = Sale::query()->forBusiness($businessId);
         if ($filterError = $this->applySaleIndexFilters($aggregateQuery, $request, $user, $businessId, $accessibleBranches)) {
@@ -152,9 +154,10 @@ class SaleController extends Controller
         }
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $validated['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, $businessId, $validated['branch_id'], 'create sales')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
+        $canOverridePrice = $this->userHasBranchAccess($user, $businessId, $validated['branch_id'], 'override sale price');
 
         // Get or validate shift
         $shiftId = null;
@@ -284,7 +287,7 @@ class SaleController extends Controller
                         }
                     } else {
                         // Price differs: treat as override and require permission
-                        if ($user->hasPermissionTo('override sale price')) {
+                        if ($canOverridePrice) {
                             $metadata['is_manual_override'] = true;
                             $metadata['tier_type'] = 'manual';
                         } else {
@@ -462,7 +465,7 @@ class SaleController extends Controller
             ->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, 'view sales')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -497,7 +500,7 @@ class SaleController extends Controller
         $sale = Sale::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, ['manage sales', 'create sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -596,7 +599,7 @@ class SaleController extends Controller
             ->forBusiness($businessId)
             ->findOrFail($id);
 
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, ['manage sales', 'create sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -859,7 +862,7 @@ class SaleController extends Controller
         $deposits = $query->orderByDesc('id')
             ->limit(20)
             ->get()
-            ->filter(fn (Sale $sale) => $this->userHasBranchAccess($user, (int) $businessId, (int) $sale->branch_id))
+            ->filter(fn (Sale $sale) => $this->userHasBranchAccess($user, (int) $businessId, (int) $sale->branch_id, ['view sales', 'create sales']))
             ->values();
 
         return response()->json(['deposits' => $deposits]);
@@ -895,7 +898,7 @@ class SaleController extends Controller
             ->forBusiness($businessId)
             ->findOrFail($id);
 
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, ['manage sales', 'create sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -1031,7 +1034,7 @@ class SaleController extends Controller
             ->forBusiness($businessId)
             ->findOrFail($id);
 
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, ['manage sales', 'create sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -1157,7 +1160,7 @@ class SaleController extends Controller
             return response()->json(['message' => 'Sale not found for this reference'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, ['view sales', 'create sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
         $amountPaid = $sale->payments->sum('amount');
@@ -1187,7 +1190,7 @@ class SaleController extends Controller
         $sale = Sale::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $sale->branch_id, ['manage sales', 'create sales'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -1254,7 +1257,7 @@ class SaleController extends Controller
      * Apply the same filters as the sales index list (branch access, query params).
      *
      * @param  Builder<Sale>  $query
-     * @param  \Illuminate\Support\Collection<int, mixed>  $accessibleBranches
+     * @param  Collection<int, mixed>  $accessibleBranches
      */
     private function applySaleIndexFilters(
         Builder $query,
@@ -1262,9 +1265,9 @@ class SaleController extends Controller
         $user,
         mixed $businessId,
         $accessibleBranches,
-    ): ?\Illuminate\Http\JsonResponse {
+    ): ?JsonResponse {
         if ($accessibleBranches->isNotEmpty()) {
-            $query->whereIn('branch_id', $accessibleBranches->pluck('id'));
+            $query->whereIn('branch_id', $accessibleBranches);
         }
 
         if ($request->filled('branch_id')) {

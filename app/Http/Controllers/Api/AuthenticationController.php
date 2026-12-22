@@ -7,23 +7,19 @@ use App\Models\BranchAuthorization;
 use App\Models\DeviceGroup;
 use App\Models\DeviceRegistration;
 use App\Models\User;
+use App\Services\AccessProfileService;
 use App\Services\ProfileImageService;
+use App\Services\RoleAuthorityService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
-use Spatie\Permission\Models\Role;
 
 class AuthenticationController extends Controller
 {
     /**
      * Resolve Spatie team foreign key column (used as business id).
      */
-    protected function teamForeignKey(): string
-    {
-        return (string) (config('permission.column_names.team_foreign_key') ?? 'business_id');
-    }
-
     public function getBusinessDetailsWithBranchAuthorization(Request $request)
     {
         $validator = Validator::make($request->all(), [
@@ -264,7 +260,6 @@ class AuthenticationController extends Controller
     public function login(Request $request)
     {
         $data = $request->all();
-        $teamKey = $this->teamForeignKey();
 
         $validator = Validator::make($data, [
             'email' => ['required', 'string', 'email'],
@@ -288,63 +283,8 @@ class AuthenticationController extends Controller
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
-        $activeBusinesses = $user->businesses()->wherePivot('is_active', true)->get();
-
-        $businesses = $activeBusinesses->map(function ($business) use ($user) {
-            $branches = $business->branches()->get(['id', 'name', 'business_id']);
-
-            $roleIds = DB::table('model_has_roles')
-                ->where('model_type', User::class)
-                ->where('model_id', $user->id)
-                ->where($this->teamForeignKey(), $business->id)
-                ->pluck('role_id');
-
-            $roles = Role::whereIn('id', $roleIds)
-                ->where($this->teamForeignKey(), $business->id)
-                ->with('permissions')
-                ->get()
-                ->map(function ($role) {
-                    return [
-                        'id' => $role->id,
-                        'name' => $role->name,
-                        'permissions' => $role->permissions->pluck('name')->values(),
-                    ];
-                })
-                ->values();
-
-            return [
-                'business' => $business,
-                'branches' => $branches->values(),
-                'roles' => $roles,
-            ];
-        })->values();
-
-        $defaultBusiness = $activeBusinesses->first();
-        $defaultBranches = $defaultBusiness
-            ? $defaultBusiness->branches()->get(['id', 'name', 'business_id'])->values()
-            : collect();
-
-        $defaultRoles = collect();
-        if ($defaultBusiness) {
-            $defaultRoleIds = DB::table('model_has_roles')
-                ->where('model_type', User::class)
-                ->where('model_id', $user->id)
-                ->where($teamKey, $defaultBusiness->id)
-                ->pluck('role_id');
-
-            $defaultRoles = Role::whereIn('id', $defaultRoleIds)
-                ->where($teamKey, $defaultBusiness->id)
-                ->with('permissions')
-                ->get()
-                ->map(function ($role) {
-                    return [
-                        'id' => $role->id,
-                        'name' => $role->name,
-                        'permissions' => $role->permissions->pluck('name')->values(),
-                    ];
-                })
-                ->values();
-        }
+        $businesses = app(AccessProfileService::class)->forUser($user);
+        $default = $businesses->first();
 
         return response()->json([
             'message' => 'Login successful',
@@ -359,9 +299,9 @@ class AuthenticationController extends Controller
             ],
             'businesses' => $businesses,
             // Backwards compatibility (default business)
-            'business' => $defaultBusiness,
-            'branches' => $defaultBranches,
-            'roles' => $defaultRoles,
+            'business' => $default['business'] ?? null,
+            'branches' => $default['branches'] ?? [],
+            'roles' => $default['roles'] ?? [],
         ]);
     }
 
@@ -371,7 +311,6 @@ class AuthenticationController extends Controller
      */
     public function pinLogin(Request $request)
     {
-        $teamKey = $this->teamForeignKey();
         $validator = Validator::make($request->all(), [
             'pin_code' => ['required', 'string', 'size:6', 'regex:/^[0-9]{6}$/'],
         ]);
@@ -409,34 +348,7 @@ class AuthenticationController extends Controller
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
-        $businesses = $activeBusinesses->map(function ($business) use ($user) {
-            $branches = $business->branches()->get(['id', 'name', 'business_id']);
-
-            $roleIds = DB::table('model_has_roles')
-                ->where('model_type', User::class)
-                ->where('model_id', $user->id)
-                ->where($this->teamForeignKey(), $business->id)
-                ->pluck('role_id');
-
-            $roles = Role::whereIn('id', $roleIds)
-                ->where($this->teamForeignKey(), $business->id)
-                ->with('permissions')
-                ->get()
-                ->map(function ($role) {
-                    return [
-                        'id' => $role->id,
-                        'name' => $role->name,
-                        'permissions' => $role->permissions->pluck('name')->values(),
-                    ];
-                })
-                ->values();
-
-            return [
-                'business' => $business,
-                'branches' => $branches->values(),
-                'roles' => $roles,
-            ];
-        })->values();
+        $businesses = app(AccessProfileService::class)->forUser($user);
 
         return response()->json([
             'message' => 'Login successful',
@@ -450,6 +362,17 @@ class AuthenticationController extends Controller
                 'profile_image_url' => $user->profile_image_url,
             ],
             'businesses' => $businesses,
+        ]);
+    }
+
+    /**
+     * What the signed-in person can do now, so the apps can follow role changes
+     * without a new sign-in.
+     */
+    public function access(Request $request): JsonResponse
+    {
+        return response()->json([
+            'data' => app(AccessProfileService::class)->forUser($request->user()),
         ]);
     }
 
@@ -484,10 +407,8 @@ class AuthenticationController extends Controller
 
         // If setting someone else's PIN, check for manage-pin-codes permission
         if (! $isSettingOwnPin) {
-            if (! $this->canManagePinFor($authenticatedUser, User::findOrFail($request->user_id))) {
-                return response()->json([
-                    'message' => 'You do not have permission to manage PIN codes',
-                ], 403);
+            if ($refusal = $this->refusePinChange($authenticatedUser, User::findOrFail($request->user_id))) {
+                return response()->json(['message' => $refusal], 403);
             }
         }
 
@@ -540,10 +461,8 @@ class AuthenticationController extends Controller
 
         $authenticatedUser = $request->user();
 
-        if (! $this->canManagePinFor($authenticatedUser, User::findOrFail($request->user_id))) {
-            return response()->json([
-                'message' => 'You do not have permission to manage PIN codes',
-            ], 403);
+        if ($refusal = $this->refusePinChange($authenticatedUser, User::findOrFail($request->user_id))) {
+            return response()->json(['message' => $refusal], 403);
         }
 
         // Verify password before allowing PIN removal
@@ -612,9 +531,10 @@ class AuthenticationController extends Controller
     }
 
     /**
-     * The manager must own, or hold `manage-pin-codes` in, a business the target user belongs to.
+     * The manager must own, or hold `manage-pin-codes` in, a business the target user belongs to,
+     * and may not change the PIN of someone with more access. Returns why not, or null.
      */
-    private function canManagePinFor(User $manager, User $target): bool
+    private function refusePinChange(User $manager, User $target): ?string
     {
         $sharedBusinesses = $manager->businesses()
             ->wherePivot('is_active', true)
@@ -622,16 +542,12 @@ class AuthenticationController extends Controller
             ->get();
 
         foreach ($sharedBusinesses as $business) {
-            if ($business->owner_id === $manager->id) {
-                return true;
-            }
-
             setPermissionsTeamId($business->id);
             if ($manager->hasPermissionTo('manage-pin-codes')) {
-                return true;
+                return app(RoleAuthorityService::class)->refuseCredentials($manager, $target, 'manage-pin-codes');
             }
         }
 
-        return false;
+        return 'You do not have permission to manage PIN codes';
     }
 }

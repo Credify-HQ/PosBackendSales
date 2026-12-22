@@ -54,6 +54,10 @@ class GoodsReceivedNoteController extends Controller
             ->with(['supplier'])
             ->orderByDesc('id');
 
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, 'view grn');
+        if ($permittedBranches->isNotEmpty()) {
+            $query->whereIn('branch_id', $permittedBranches);
+        }
         if ($branchId) {
             $query->where('branch_id', $branchId);
         }
@@ -92,10 +96,13 @@ class GoodsReceivedNoteController extends Controller
         $days = (int) ($request->input('days') ?? 30);
         $since = now()->subDays(max(1, min(365, $days)));
 
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, ['view inventory', 'view grn']);
+
         $rows = DB::table('goods_received_notes as g')
             ->join('suppliers as s', 's.id', '=', 'g.supplier_id')
             ->join('goods_received_note_lines as l', 'l.goods_received_note_id', '=', 'g.id')
             ->where('g.business_id', $businessId)
+            ->when($permittedBranches->isNotEmpty(), fn ($q) => $q->whereIn('g.branch_id', $permittedBranches))
             ->where('g.status', 'posted')
             ->where('g.posted_at', '>=', $since)
             ->selectRaw('g.supplier_id, s.name as supplier_name, COUNT(DISTINCT g.id) as grn_count, SUM(COALESCE(l.line_total, (COALESCE(l.quantity_accepted,0) * COALESCE(l.unit_cost,0)))) as total_cost')
@@ -156,7 +163,7 @@ class GoodsReceivedNoteController extends Controller
 
         // Verify branch access
         $branchId = (int) $validator->validated()['branch_id'];
-        if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId, 'create grn')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -200,7 +207,7 @@ class GoodsReceivedNoteController extends Controller
             return response()->json(['message' => 'GRN not found'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'view grn')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -238,7 +245,7 @@ class GoodsReceivedNoteController extends Controller
             return response()->json(['message' => 'Only draft GRNs can be edited'], 422);
         }
 
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'create grn')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -295,6 +302,10 @@ class GoodsReceivedNoteController extends Controller
             return response()->json(['message' => 'GRN not found'], 404);
         }
 
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'create grn')) {
+            return response()->json(['message' => 'You do not have access to this branch'], 403);
+        }
+
         if (! in_array($grn->status, ['draft', 'rejected', 'cancelled'], true)) {
             return response()->json(['message' => 'Only draft, rejected, or cancelled GRNs can be deleted'], 422);
         }
@@ -339,7 +350,7 @@ class GoodsReceivedNoteController extends Controller
         if (! $grn) {
             return response()->json(['message' => 'GRN not found'], 404);
         }
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'create grn')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -420,6 +431,10 @@ class GoodsReceivedNoteController extends Controller
             return response()->json(['message' => 'GRN not found'], 404);
         }
 
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'create grn')) {
+            return response()->json(['message' => 'You do not have access to this branch'], 403);
+        }
+
         $line = GoodsReceivedNoteLine::where('goods_received_note_id', $grn->id)->where('id', $lineId)->first();
         if (! $line) {
             return response()->json(['message' => 'Line not found'], 404);
@@ -454,7 +469,7 @@ class GoodsReceivedNoteController extends Controller
         if (! $grn) {
             return response()->json(['message' => 'GRN not found'], 404);
         }
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'create grn')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -491,7 +506,7 @@ class GoodsReceivedNoteController extends Controller
         if (! $grn) {
             return response()->json(['message' => 'GRN not found'], 404);
         }
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'approve grn')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -528,7 +543,7 @@ class GoodsReceivedNoteController extends Controller
         if (! $grn) {
             return response()->json(['message' => 'GRN not found'], 404);
         }
-        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id)) {
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'approve grn')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -571,6 +586,10 @@ class GoodsReceivedNoteController extends Controller
         $grn = GoodsReceivedNote::where('business_id', $businessId)->where('id', $id)->first();
         if (! $grn) {
             return response()->json(['message' => 'GRN not found'], 404);
+        }
+
+        if (! $this->userHasBranchAccess($user, (int) $businessId, (int) $grn->branch_id, 'create grn')) {
+            return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
         try {

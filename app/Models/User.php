@@ -3,17 +3,24 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Collection;
 use Laravel\Sanctum\HasApiTokens;
+use Spatie\Permission\Exceptions\PermissionDoesNotExist;
 use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
 {
-    /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasApiTokens, HasFactory, HasRoles, Notifiable;
+    /** @use HasFactory<UserFactory> */
+    use HasApiTokens, HasFactory, Notifiable;
+
+    use HasRoles {
+        hasPermissionTo as protected roleGrantsPermission;
+    }
 
     protected $guard_name = 'api';
 
@@ -94,20 +101,88 @@ class User extends Authenticatable
         return $this->businesses()->wherePivot('is_active', true);
     }
 
-    /**
-     * Check if user has role in specific business
-     */
-    public function hasRoleInBusiness(string $role, int $businessId): bool
+    /** The business whose roles are loaded on this instance. */
+    private ?int $rolesLoadedForBusiness = null;
+
+    /** @var array<int, bool> */
+    private array $ownedBusinesses = [];
+
+    public function ownsBusiness(int $businessId): bool
     {
-        return $this->hasRole($role, $businessId);
+        return $this->ownedBusinesses[$businessId] ??= Business::query()
+            ->whereKey($businessId)
+            ->where('owner_id', $this->id)
+            ->exists();
     }
 
     /**
-     * Check if user has permission in specific business
+     * Check a permission in the current business (set with setPermissionsTeamId).
+     *
+     * The owner can do everything. A permission that was never created is simply
+     * not held, instead of failing the request.
+     *
+     * @param  mixed  $permission
+     * @param  string|null  $guardName
      */
-    public function hasPermissionInBusiness(string $permission, int $businessId): bool
+    public function hasPermissionTo($permission, $guardName = null): bool
     {
-        return $this->hasPermissionTo($permission, $businessId);
+        $businessId = (int) getPermissionsTeamId();
+
+        if ($businessId && $this->ownsBusiness($businessId)) {
+            return true;
+        }
+
+        // Loaded roles belong to one business, so drop them when the business changes.
+        if ($this->rolesLoadedForBusiness !== $businessId) {
+            $this->unsetRelation('roles')->unsetRelation('permissions');
+            $this->rolesLoadedForBusiness = $businessId;
+        }
+
+        try {
+            return $this->roleGrantsPermission($permission, $guardName);
+        } catch (PermissionDoesNotExist) {
+            return false;
+        }
+    }
+
+    /**
+     * The branches in which the user holds at least one of the permissions.
+     *
+     * @param  list<string>  $permissions
+     * @return Collection<int, int>|null Null means every branch
+     */
+    public function branchesWithPermission(int $businessId, array $permissions): ?Collection
+    {
+        if ($this->ownsBusiness($businessId)) {
+            return null;
+        }
+
+        // A permission given straight to the user, not through a role, covers every branch
+        $heldDirectly = \DB::table('model_has_permissions')
+            ->join('permissions', 'permissions.id', '=', 'model_has_permissions.permission_id')
+            ->where('model_has_permissions.model_type', self::class)
+            ->where('model_has_permissions.model_id', $this->id)
+            ->where('model_has_permissions.business_id', $businessId)
+            ->where('permissions.guard_name', 'api')
+            ->whereIn('permissions.name', $permissions)
+            ->exists();
+
+        if ($heldDirectly) {
+            return null;
+        }
+
+        $branchIds = \DB::table('model_has_roles')
+            ->join('role_has_permissions', 'role_has_permissions.role_id', '=', 'model_has_roles.role_id')
+            ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+            ->where('model_has_roles.model_type', self::class)
+            ->where('model_has_roles.model_id', $this->id)
+            ->where('model_has_roles.business_id', $businessId)
+            ->where('permissions.guard_name', 'api')
+            ->whereIn('permissions.name', $permissions)
+            ->distinct()
+            ->pluck('model_has_roles.branch_id');
+
+        return $branchIds->contains(null) ? null : $branchIds->map(fn ($id) => (int) $id)->values();
     }
 
     /**
@@ -176,9 +251,9 @@ class User extends Authenticatable
      *
      * @param  int  $businessId  The business ID context
      * @param  int|null  $branchId  The branch ID (null for business-wide)
-     * @return \Illuminate\Support\Collection Collection of permission names
+     * @return Collection Collection of permission names
      */
-    public function getPermissionsInBranch(int $businessId, ?int $branchId = null): \Illuminate\Support\Collection
+    public function getPermissionsInBranch(int $businessId, ?int $branchId = null): Collection
     {
         // Get all role IDs assigned to this user in the specified business and branch
         $roleIdsQuery = \DB::table('model_has_roles')
@@ -216,9 +291,9 @@ class User extends Authenticatable
      *
      * @param  int  $businessId  The business ID context
      * @param  string|null  $roleName  Optional role name to filter by
-     * @return \Illuminate\Support\Collection Collection of branch IDs
+     * @return Collection Collection of branch IDs
      */
-    public function getBranchesInBusiness(int $businessId, ?string $roleName = null): \Illuminate\Support\Collection
+    public function getBranchesInBusiness(int $businessId, ?string $roleName = null): Collection
     {
         $query = \DB::table('model_has_roles')
             ->where('model_type', self::class)

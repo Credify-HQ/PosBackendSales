@@ -31,6 +31,7 @@ use App\Http\Controllers\Api\StockTransferRequestController;
 use App\Http\Controllers\Api\SupplierController;
 use App\Http\Controllers\Api\SyncDashboardController;
 use App\Http\Controllers\Api\UserBusinessController;
+use App\Http\Controllers\ServerSyncController;
 use App\Http\Controllers\StockWriteoffController;
 use App\Http\Controllers\SyncController;
 use Illuminate\Http\Request;
@@ -52,6 +53,9 @@ Route::post('device-group-with-branch-auth', [AuthenticationController::class, '
 
 // Protected routes
 Route::middleware(['auth:sanctum'])->group(function () {
+    // What the signed-in person can do, per business
+    Route::get('my-access', [AuthenticationController::class, 'access']);
+
     // PIN management
     Route::post('pin/set', [AuthenticationController::class, 'setPin']);
     Route::post('pin/remove', [AuthenticationController::class, 'removePin']);
@@ -344,14 +348,14 @@ Route::middleware(['auth:sanctum'])->group(function () {
         // Server-to-Server Sync routes (Edge ↔ Cloud sync)
         Route::prefix('server-sync')->group(function () {
             // Edge server endpoints (called by edge servers)
-            Route::post('push', [\App\Http\Controllers\ServerSyncController::class, 'pushToCloud']);
-            Route::post('pull', [\App\Http\Controllers\ServerSyncController::class, 'pullFromCloud']);
-            Route::get('status', [\App\Http\Controllers\ServerSyncController::class, 'status']);
-            Route::get('health', [\App\Http\Controllers\ServerSyncController::class, 'health']);
+            Route::post('push', [ServerSyncController::class, 'pushToCloud']);
+            Route::post('pull', [ServerSyncController::class, 'pullFromCloud']);
+            Route::get('status', [ServerSyncController::class, 'status']);
+            Route::get('health', [ServerSyncController::class, 'health']);
 
             // Cloud server endpoints (called by cloud server or for cloud server)
-            Route::post('receive', [\App\Http\Controllers\ServerSyncController::class, 'receiveFromEdge']);
-            Route::post('provide-changes', [\App\Http\Controllers\ServerSyncController::class, 'provideChangesToEdge']);
+            Route::post('receive', [ServerSyncController::class, 'receiveFromEdge']);
+            Route::post('provide-changes', [ServerSyncController::class, 'provideChangesToEdge']);
         });
     });
 });

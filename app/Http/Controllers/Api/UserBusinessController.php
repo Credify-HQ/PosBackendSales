@@ -7,7 +7,10 @@ use App\Http\Traits\HasBranchAccess;
 use App\Models\Business;
 use App\Models\User;
 use App\Services\ProfileImageService;
+use App\Services\RoleAuthorityService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -18,6 +21,8 @@ use Spatie\Permission\PermissionRegistrar;
 class UserBusinessController extends Controller
 {
     use HasBranchAccess;
+
+    public function __construct(private readonly RoleAuthorityService $authority) {}
 
     /**
      * List all users in a business
@@ -58,7 +63,7 @@ class UserBusinessController extends Controller
             if (! $branch) {
                 return response()->json(['message' => 'Branch not found or does not belong to this business'], 404);
             }
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'manage-users')) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
             $userIdsInBranch = DB::table('model_has_roles')
@@ -73,18 +78,9 @@ class UserBusinessController extends Controller
         }
 
         // Get all users in this business with their pivot data
-        $users = $query->get()->map(function (User $user) use ($businessId, $business) {
-            // Get user's roles in this business
-            $roleIds = DB::table('model_has_roles')
-                ->where('model_type', User::class)
-                ->where('model_id', $user->id)
-                ->where('business_id', $businessId)
-                ->pluck('role_id');
-
-            $roles = DB::table('roles')
-                ->whereIn('id', $roleIds)
-                ->where('business_id', $businessId)
-                ->get(['id', 'name']);
+        $actor = $user;
+        $users = $query->get()->map(function (User $user) use ($businessId, $business, $actor) {
+            $roles = $this->rolesWithBranch($user->id, (int) $businessId);
 
             return [
                 'id' => $user->id,
@@ -96,6 +92,7 @@ class UserBusinessController extends Controller
                 'joined_at' => $user->pivot->created_at,
                 'roles' => $roles,
                 'is_owner' => $user->id === $business->owner_id,
+                'can_manage' => $this->authority->refuseUser($actor, $business, $user, 'manage-users') === null,
             ];
         });
 
@@ -139,6 +136,7 @@ class UserBusinessController extends Controller
             'is_active' => ['sometimes', 'boolean'],
             'role_ids' => ['nullable', 'array'],
             'role_ids.*' => ['integer', 'exists:roles,id'],
+            'branch_id' => ['nullable', 'integer', 'exists:branches,id,business_id,'.$businessId],
             'profile_image' => ['nullable', 'image', 'max:2048'],
         ]);
 
@@ -147,6 +145,19 @@ class UserBusinessController extends Controller
                 'message' => 'Validation error',
                 'errors' => $validator->errors(),
             ], 422);
+        }
+
+        $branchId = empty($data['branch_id']) ? null : (int) $data['branch_id'];
+        $newRoles = Role::where('business_id', $businessId)
+            ->where('guard_name', 'api')
+            ->whereIn('id', $data['role_ids'] ?? [])
+            ->get();
+        $refusal = $this->authority->refuseBranch($user, $business, $branchId, 'manage-users');
+        foreach ($newRoles as $role) {
+            $refusal ??= $this->authority->refuseRole($user, $business, $role);
+        }
+        if ($refusal) {
+            return response()->json(['message' => $refusal], 403);
         }
 
         // Check if user exists by email
@@ -192,13 +203,8 @@ class UserBusinessController extends Controller
         ]);
 
         $assignedRoles = [];
-        if (! empty($data['role_ids'])) {
-            $businessRoles = Role::where('business_id', $businessId)
-                ->where('guard_name', 'api')
-                ->whereIn('id', $data['role_ids'])
-                ->get();
-
-            foreach ($businessRoles as $role) {
+        if ($newRoles->isNotEmpty()) {
+            foreach ($newRoles as $role) {
                 $exists = DB::table('model_has_roles')
                     ->where('model_type', User::class)
                     ->where('model_id', $targetUser->id)
@@ -212,7 +218,7 @@ class UserBusinessController extends Controller
                         'model_type' => User::class,
                         'model_id' => $targetUser->id,
                         'business_id' => $businessId,
-                        'branch_id' => null,
+                        'branch_id' => $branchId,
                     ]);
                     $assignedRoles[] = ['id' => $role->id, 'name' => $role->name];
                 }
@@ -222,9 +228,11 @@ class UserBusinessController extends Controller
         }
 
         $generatedPin = null;
-        // Roles that sign in to the POS terminal by PIN
-        $hasPinLoginRole = collect($assignedRoles)
-            ->contains(fn ($role) => in_array($role['name'], ['Cashier', 'Storekeeper'], true));
+        // People who sign in to the POS terminal by PIN
+        $hasPinLoginRole = $newRoles->contains(
+            fn (Role $role): bool => in_array($role->name, ['Cashier', 'Storekeeper'], true)
+                || $role->permissions()->where('name', 'use-pin-login')->exists()
+        );
         if ($hasPinLoginRole && ! $targetUser->pin_code) {
             $generatedPin = $this->generateUniquePinCode();
             $targetUser->update(['pin_code' => $generatedPin]);
@@ -306,8 +314,12 @@ class UserBusinessController extends Controller
             ], 404);
         }
 
+        if ($refusal = $this->authority->refuseUser($user, $business, $targetUser, 'manage-users')) {
+            return response()->json(['message' => $refusal], 403);
+        }
+
         // Prevent owner from deactivating themselves
-        if ($targetUser->id === $business->owner_id && $request->input('is_active') === false) {
+        if ($targetUser->id === $business->owner_id && ! $request->boolean('is_active', true)) {
             return response()->json([
                 'message' => 'Business owner cannot deactivate themselves',
             ], 422);
@@ -347,7 +359,7 @@ class UserBusinessController extends Controller
     /**
      * Set password for a user in the business (requires "set user password" permission or owner).
      */
-    public function setPassword(Request $request, int $userId): \Illuminate\Http\JsonResponse
+    public function setPassword(Request $request, int $userId): JsonResponse
     {
         $user = $request->user();
         $businessId = $request->header('X-Business-Id') ?? $request->input('business_id');
@@ -396,6 +408,10 @@ class UserBusinessController extends Controller
             return response()->json([
                 'message' => 'User is not a member of this business',
             ], 404);
+        }
+
+        if ($refusal = $this->authority->refuseCredentials($user, $targetUser, 'set user password')) {
+            return response()->json(['message' => $refusal], 403);
         }
 
         $passwordProvided = $request->filled('password');
@@ -467,6 +483,10 @@ class UserBusinessController extends Controller
             ], 404);
         }
 
+        if ($refusal = $this->authority->refuseUser($user, $business, $targetUser, 'manage-users')) {
+            return response()->json(['message' => $refusal], 403);
+        }
+
         // Prevent owner from removing themselves
         if ($targetUser->id === $business->owner_id) {
             return response()->json([
@@ -485,7 +505,7 @@ class UserBusinessController extends Controller
         $business->users()->detach($targetUser->id);
 
         // Clear permission cache
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         return response()->json(['message' => 'User removed from business']);
     }
@@ -538,10 +558,7 @@ class UserBusinessController extends Controller
             ->where('business_id', $businessId)
             ->pluck('role_id');
 
-        $roles = DB::table('roles')
-            ->whereIn('id', $roleIds)
-            ->where('business_id', $businessId)
-            ->get(['id', 'name']);
+        $roles = $this->rolesWithBranch($targetUser->id, (int) $businessId);
 
         // Get all permissions through roles
         $permissions = DB::table('role_has_permissions')
@@ -557,6 +574,7 @@ class UserBusinessController extends Controller
                 'email' => $targetUser->email,
                 'is_active' => $targetUser->pivot->is_active,
                 'is_owner' => $targetUser->id === $business->owner_id,
+                'can_manage' => $this->authority->refuseUser($user, $business, $targetUser, 'manage-users') === null,
                 'joined_at' => $targetUser->pivot->created_at,
                 'updated_at' => $targetUser->pivot->updated_at,
                 'roles' => $roles,
@@ -579,5 +597,21 @@ class UserBusinessController extends Controller
         }
 
         throw new \RuntimeException('Unable to generate unique PIN code after '.$maxAttempts.' attempts.');
+    }
+
+    /**
+     * The user's roles in a business. A null branch_id means the role covers every branch.
+     *
+     * @return Collection<int, object{id: int, name: string, branch_id: ?int}>
+     */
+    private function rolesWithBranch(int $userId, int $businessId): Collection
+    {
+        return DB::table('model_has_roles')
+            ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+            ->where('model_has_roles.model_type', User::class)
+            ->where('model_has_roles.model_id', $userId)
+            ->where('model_has_roles.business_id', $businessId)
+            ->where('roles.business_id', $businessId)
+            ->get(['roles.id', 'roles.name', 'model_has_roles.branch_id']);
     }
 }

@@ -37,7 +37,7 @@ class SyncDashboardController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId);
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, 'sync data');
 
         $devicesQuery = DeviceRegistration::query()
             ->forBusiness($businessId);
@@ -116,7 +116,7 @@ class SyncDashboardController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId);
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, 'sync data');
 
         $query = SyncSession::query()
             ->where('business_id', $businessId)
@@ -220,7 +220,7 @@ class SyncDashboardController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId);
+        $permittedBranches = $this->getPermittedBranches($user, (int) $businessId, 'sync data');
 
         $sessions = SyncSession::query()
             ->where('business_id', $businessId)
@@ -272,4 +272,3 @@ class SyncDashboardController extends Controller
         ]);
     }
 }
-

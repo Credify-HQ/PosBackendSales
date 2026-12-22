@@ -41,7 +41,10 @@ class DefaultRolePermissionsTest extends TestCase
         $this->assertContains('sync data', $roles['Supervisor']['permissions']);
         $this->assertContains('sync data', $roles['Manager']['permissions']);
         $this->assertArrayHasKey('Storekeeper', $roles);
-        $this->assertEqualsCanonicalizing(self::STOREKEEPER_PERMISSIONS, $roles['Storekeeper']['permissions']);
+        $this->assertEqualsCanonicalizing(
+            [...self::STOREKEEPER_PERMISSIONS, 'view-branches', 'view grn', 'create grn'],
+            $roles['Storekeeper']['permissions']
+        );
     }
 
     public function test_cashier_with_default_role_can_pull_sync_changes(): void

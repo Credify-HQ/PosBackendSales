@@ -47,23 +47,28 @@ class SalesShiftController extends Controller
         $query = SalesShift::with(['user', 'branch', 'group'])
             ->forBusiness($businessId);
 
-        // If user can only view their own shifts, filter by user_id
-        if (! $canViewAll && $canViewOwn) {
+        // Other people's shifts are visible only in branches where the user holds `view all shifts`
+        if (! $canViewAll) {
             $query->where('user_id', $user->id);
+        } else {
+            $viewAllBranches = $this->getPermittedBranches($user, $businessId, 'view all shifts');
+            if ($viewAllBranches->isNotEmpty()) {
+                $query->where(fn ($q) => $q->whereIn('branch_id', $viewAllBranches)->orWhere('user_id', $user->id));
+            }
         }
 
         // Filter by branch
         if ($request->filled('branch_id')) {
             $branchId = $request->branch_id;
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['view all shifts', 'view user shift'])) {
                 return response()->json(['message' => 'Unauthorized access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
         } else {
             // Filter by accessible branches
-            $accessibleBranches = $user->getBranchesInBusiness($businessId);
+            $accessibleBranches = $this->getPermittedBranches($user, $businessId, ['view all shifts', 'view user shift']);
             if ($accessibleBranches->isNotEmpty()) {
-                $query->whereIn('branch_id', $accessibleBranches->pluck('id'));
+                $query->whereIn('branch_id', $accessibleBranches);
             }
         }
 
@@ -235,7 +240,7 @@ class SalesShiftController extends Controller
         ]);
 
         $branchId = (int) $validated['branch_id'];
-        if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['view all shifts', 'view user shift'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -243,7 +248,7 @@ class SalesShiftController extends Controller
             ->forBusiness($businessId)
             ->forBranch($branchId);
 
-        if (! $canViewAll && $canViewOwn) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view all shifts')) {
             $query->where('user_id', $user->id);
         } elseif (! empty($validated['user_id'])) {
             $query->where('user_id', $validated['user_id']);
@@ -440,7 +445,7 @@ class SalesShiftController extends Controller
         }
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $validated['branch_id'])) {
+        if (! $this->userHasBranchAccess($user, $businessId, $validated['branch_id'], 'create shift')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -586,12 +591,12 @@ class SalesShiftController extends Controller
             ->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, ['view all shifts', 'view user shift'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
         // If user can only view their own shifts, verify ownership
-        if (! $canViewAll && $canViewOwn && $shift->user_id !== $user->id) {
+        if ($shift->user_id !== $user->id && ! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, 'view all shifts')) {
             return response()->json(['message' => 'You can only view your own shifts'], 403);
         }
 
@@ -635,11 +640,11 @@ class SalesShiftController extends Controller
             ->forBusiness($businessId)
             ->findOrFail($id);
 
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, ['view all shifts', 'view user shift'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
-        if (! $canViewAll && $canViewOwn && $shift->user_id !== $user->id) {
+        if ($shift->user_id !== $user->id && ! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, 'view all shifts')) {
             return response()->json(['message' => 'You can only view your own shifts'], 403);
         }
 
@@ -679,7 +684,7 @@ class SalesShiftController extends Controller
         $shift = SalesShift::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, ['close shift', 'manage shifts'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -688,7 +693,7 @@ class SalesShiftController extends Controller
         }
 
         // Only the shift owner or someone with manage shifts permission (or owner) can close
-        if ($shift->user_id !== $user->id && $business->owner_id !== $user->id && ! $user->hasPermissionTo('manage shifts')) {
+        if ($shift->user_id !== $user->id && ! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, 'manage shifts')) {
             return response()->json(['message' => 'You can only close your own shifts'], 403);
         }
 
@@ -763,11 +768,11 @@ class SalesShiftController extends Controller
 
         $shift = SalesShift::forBusiness($businessId)->findOrFail($id);
 
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, ['create shift', 'manage shifts'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
-        if ($shift->user_id !== $user->id && $business->owner_id !== $user->id && ! $user->hasPermissionTo('manage shifts')) {
+        if ($shift->user_id !== $user->id && ! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, 'manage shifts')) {
             return response()->json(['message' => 'You can only pause your own shifts'], 403);
         }
 
@@ -812,11 +817,11 @@ class SalesShiftController extends Controller
 
         $shift = SalesShift::forBusiness($businessId)->findOrFail($id);
 
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, ['create shift', 'manage shifts'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
-        if ($shift->user_id !== $user->id && $business->owner_id !== $user->id && ! $user->hasPermissionTo('manage shifts')) {
+        if ($shift->user_id !== $user->id && ! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, 'manage shifts')) {
             return response()->json(['message' => 'You can only resume your own shifts'], 403);
         }
 
@@ -883,7 +888,7 @@ class SalesShiftController extends Controller
         }
 
         // Verify branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, ['view user shift', 'view all shifts'])) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -919,7 +924,7 @@ class SalesShiftController extends Controller
         $shift = SalesShift::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, 'manage shifts')) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
@@ -981,12 +986,12 @@ class SalesShiftController extends Controller
         $shift = SalesShift::forBusiness($businessId)->findOrFail($id);
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, ['view all shifts', 'view user shift'])) {
             return response()->json(['message' => 'Unauthorized access to this branch'], 403);
         }
 
         // If user can only view their own shifts, verify ownership
-        if (! $canViewAll && $canViewOwn && $shift->user_id !== $user->id) {
+        if ($shift->user_id !== $user->id && ! $this->userHasBranchAccess($user, $businessId, $shift->branch_id, 'view all shifts')) {
             return response()->json(['message' => 'You can only view your own shifts'], 403);
         }
 

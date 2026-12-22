@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Branch;
 use App\Models\Business;
 use App\Models\User;
+use App\Support\PermissionCatalog;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Permission;
@@ -183,98 +184,9 @@ class BusinessSeeder extends Seeder
         $this->command->info("Creating roles for business: {$business->name}...");
 
         // Set the team context for Spatie
-        app()[\Spatie\Permission\PermissionRegistrar::class]->setPermissionsTeamId($business->id);
+        app()[PermissionRegistrar::class]->setPermissionsTeamId($business->id);
 
-        $roleTemplates = [
-            'Owner' => Permission::where('guard_name', 'api')->pluck('name')->toArray(),
-            'Manager' => [
-                'view categories',
-                'create categories',
-                'edit categories',
-                'view products',
-                'create products',
-                'edit products',
-                'manage branch products',
-                'update product price',
-                'update base selling price',
-                'view inventory',
-                'manage inventory',
-                'view batches',
-                'manage batches',
-                'view sales',
-                'create sales',
-                'manage sales',
-                'view customers',
-                'create customers',
-                'edit customers',
-                'view payment methods',
-                'manage payment methods',
-                'view user shift',
-                'view all shifts',
-                'create shift',
-                'close shift',
-                'manage shifts',
-                'request quick sale',
-                'approve quick sale',
-                'request refund',
-                'approve refund',
-                'adjust inventory',
-                'view-branches',
-                'manage-branches',
-                'manage server sync',
-                'sync data',
-                'create-sales',
-                'view-sales',
-                'edit-sales',
-                'refund-sales',
-                'create-products',
-                'view-products',
-                'edit-products',
-                'set branch product selling price',
-                'manage-inventory',
-                'view-inventory',
-                'adjust-inventory',
-                'create-customers',
-                'view-customers',
-                'edit-customers',
-                'view-reports',
-                'export-reports',
-                'manage-users',
-                'manage-settings',
-                'manage-roles',
-                'open-register',
-                'close-register',
-                'manage-cash',
-                'manage-pin-codes',
-                'request stock transfer',
-                'approve stock transfer',
-                'accept stock transfer',
-                'write off stock',
-                'view analytics',
-                'view financial reports',
-                'view branch analytics',
-                'export analytics',
-                'request shelf store move',
-                'approve shelf store move',
-                'override sale price',
-                'set user password',
-            ],
-            'Supervisor' => [
-                'view products', 'create products', 'edit products',
-                'manage branch products', 'manage inventory', 'view inventory',
-                'view categories', 'create categories', 'edit categories',
-                'view sales', 'create sales', 'view customers', 'create customers', 'edit customers',
-                'view analytics', 'view reports',
-                'manage shifts', 'view all shifts', 'view user shift', 'close shift',
-                'request refund', 'request quick sale', 'manage transfers', 'use-pin-login',
-            ],
-            'Cashier' => [
-                'view products', 'view inventory', 'view categories',
-                'view sales', 'create sales', 'view customers', 'create customers',
-                'view user shift', 'close shift',
-                'request refund', 'request quick sale', 'use-pin-login',
-            ],
-        ];
+        $roleTemplates = PermissionCatalog::defaultRoles();
 
         foreach ($roleTemplates as $roleName => $permissionNames) {
             // Use query()->create() to bypass Spatie's findByParam global lookup
@@ -294,7 +206,7 @@ class BusinessSeeder extends Seeder
         }
 
         // Clear permission cache
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
     }
 
     private function createUsersForBusiness(Business $business, Branch $mainBranch, Branch $downtownBranch, User $owner): void

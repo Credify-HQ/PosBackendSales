@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Traits\HasBranchAccess;
 use App\Models\ProductBatch;
+use App\Models\QuickSale;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -43,14 +44,14 @@ class BatchController extends Controller
         }
 
         // Get permitted branches
-        $permittedBranches = $user->getBranchesInBusiness($businessId);
+        $permittedBranches = $this->getPermittedBranches($user, $businessId, 'view batches');
 
         $withCount = [
             'quickSales as quick_sale_requested_count' => function ($q) {
-                $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
             },
             'productLevelQuickSales as product_level_quick_sale_count' => function ($q) {
-                $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
             },
         ];
         if ($permittedBranches->isEmpty()) {
@@ -69,7 +70,7 @@ class BatchController extends Controller
         // Filters
         if ($request->has('branch_id')) {
             $branchId = (int) $request->branch_id;
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view batches')) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
@@ -144,15 +145,15 @@ class BatchController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $permittedBranches = $user->getBranchesInBusiness($businessId);
+        $permittedBranches = $this->getPermittedBranches($user, $businessId, 'view batches');
 
         $query = ProductBatch::with(['branch'])
             ->withCount([
                 'quickSales as quick_sale_requested_count' => function ($q) {
-                    $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                    $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
                 },
                 'productLevelQuickSales as product_level_quick_sale_count' => function ($q) {
-                    $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                    $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
                 },
             ])
             ->forBusiness($businessId)
@@ -220,14 +221,14 @@ class BatchController extends Controller
         }
 
         $days = (int) $request->input('days', 30);
-        $permittedBranches = $user->getBranchesInBusiness($businessId);
+        $permittedBranches = $this->getPermittedBranches($user, $businessId, 'view batches');
 
         $withCount = [
             'quickSales as quick_sale_requested_count' => function ($q) {
-                $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
             },
             'productLevelQuickSales as product_level_quick_sale_count' => function ($q) {
-                $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
             },
         ];
         $query = ProductBatch::with(['product', 'branch'])
@@ -240,7 +241,7 @@ class BatchController extends Controller
 
         if ($request->has('branch_id')) {
             $branchId = (int) $request->branch_id;
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, 'view batches')) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
             $query->where('branch_id', $branchId);
@@ -308,14 +309,14 @@ class BatchController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $permittedBranches = $user->getBranchesInBusiness($businessId);
+        $permittedBranches = $this->getPermittedBranches($user, $businessId, 'view batches');
 
         $withCount = [
             'quickSales as quick_sale_requested_count' => function ($q) {
-                $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
             },
             'productLevelQuickSales as product_level_quick_sale_count' => function ($q) {
-                $q->whereIn('status', [\App\Models\QuickSale::STATUS_PENDING, \App\Models\QuickSale::STATUS_APPROVED, \App\Models\QuickSale::STATUS_ACTIVE]);
+                $q->whereIn('status', [QuickSale::STATUS_PENDING, QuickSale::STATUS_APPROVED, QuickSale::STATUS_ACTIVE]);
             },
         ];
         $query = ProductBatch::with(['product', 'branch'])
@@ -391,7 +392,7 @@ class BatchController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $permittedBranches = $user->getBranchesInBusiness($businessId);
+        $permittedBranches = $this->getPermittedBranches($user, $businessId, 'view batches');
 
         $query = ProductBatch::with(['product', 'branch', 'inventoryTransaction', 'transactions'])
             ->forBusiness($businessId);
@@ -479,7 +480,7 @@ class BatchController extends Controller
             'notes' => 'sometimes|string',
         ]);
 
-        $permittedBranches = $user->getBranchesInBusiness($businessId);
+        $permittedBranches = $this->getPermittedBranches($user, $businessId, 'manage batches');
 
         $query = ProductBatch::forBusiness($businessId);
 

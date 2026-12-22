@@ -54,7 +54,7 @@ class StockTransferRequestController extends Controller
         if ($request->has('branch_id')) {
             $branchId = (int) $request->input('branch_id');
 
-            if (! $this->userHasBranchAccess($user, $businessId, $branchId)) {
+            if (! $this->userHasBranchAccess($user, $businessId, $branchId, ['request stock transfer', 'approve stock transfer'])) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
             }
 
@@ -63,7 +63,7 @@ class StockTransferRequestController extends Controller
             });
         } else {
             // Scope to user's permitted branches (from or to)
-            $permittedBranches = $this->getPermittedBranches($user, $businessId);
+            $permittedBranches = $this->getPermittedBranches($user, $businessId, ['request stock transfer', 'approve stock transfer']);
             if ($permittedBranches->isNotEmpty()) {
                 $query->where(function ($q) use ($permittedBranches) {
                     $q->whereIn('branch_from_id', $permittedBranches)->orWhereIn('branch_to_id', $permittedBranches);
@@ -161,7 +161,7 @@ class StockTransferRequestController extends Controller
             return response()->json(['message' => 'Source and destination branch must be different'], 422);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $request->branch_from_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $request->branch_from_id, 'request stock transfer')) {
             return response()->json(['message' => 'You do not have access to  this branch'], 403);
         }
 
@@ -248,9 +248,9 @@ class StockTransferRequestController extends Controller
 
         $branchFromId = $transferRequest->branch_from_id ?? $transferRequest->branch_id;
         $branchToId = $transferRequest->branch_to_id;
-        $hasAccess = $this->userHasBranchAccess($user, $businessId, $branchFromId);
+        $hasAccess = $this->userHasBranchAccess($user, $businessId, $branchFromId, ['approve stock transfer', 'request stock transfer', 'accept stock transfer']);
         if ($branchToId && ! $hasAccess) {
-            $hasAccess = $this->userHasBranchAccess($user, $businessId, $branchToId);
+            $hasAccess = $this->userHasBranchAccess($user, $businessId, $branchToId, ['approve stock transfer', 'request stock transfer', 'accept stock transfer']);
         } elseif ($branchToId) {
             $hasAccess = true;
         }
@@ -303,7 +303,7 @@ class StockTransferRequestController extends Controller
         }
 
         $branchFromId = $transferRequest->branch_from_id ?? $transferRequest->branch_id;
-        if (! $this->userHasBranchAccess($user, $businessId, $branchFromId)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $branchFromId, 'approve stock transfer')) {
             return response()->json(['message' => 'You do not have access to the sending branch'], 403);
         }
 
@@ -376,7 +376,7 @@ class StockTransferRequestController extends Controller
             return response()->json(['message' => 'Request not found'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_to_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_to_id, 'accept stock transfer')) {
             return response()->json(['message' => 'You do not have access to the receiving branch'], 403);
         }
 
@@ -431,7 +431,7 @@ class StockTransferRequestController extends Controller
             return response()->json(['message' => 'Request not found'], 404);
         }
 
-        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_to_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_to_id, 'accept stock transfer')) {
             return response()->json(['message' => 'You do not have access to the receiving branch'], 403);
         }
 
@@ -498,7 +498,7 @@ class StockTransferRequestController extends Controller
         }
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_id, 'approve stock transfer')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 
@@ -572,7 +572,7 @@ class StockTransferRequestController extends Controller
         }
 
         // Check branch access
-        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_id)) {
+        if (! $this->userHasBranchAccess($user, $businessId, $transferRequest->branch_id, $transferRequest->requested_by === $user->id ? null : 'approve stock transfer')) {
             return response()->json(['message' => 'You do not have access to this branch'], 403);
         }
 

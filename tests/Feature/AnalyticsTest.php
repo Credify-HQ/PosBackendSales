@@ -5,13 +5,19 @@ namespace Tests\Feature;
 use App\Models\Branch;
 use App\Models\BranchProduct;
 use App\Models\Business;
+use App\Models\Customer;
+use App\Models\DeviceGroup;
+use App\Models\Payment;
+use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SalesShift;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
 class AnalyticsTest extends TestCase
@@ -68,7 +74,7 @@ class AnalyticsTest extends TestCase
         ]);
 
         // Permissions are already seeded by TestCase::setUp()
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         // Set permissions team
         setPermissionsTeamId($this->business->id);
@@ -102,6 +108,9 @@ class AnalyticsTest extends TestCase
     /** @test */
     public function it_requires_view_analytics_permission()
     {
+        // The owner always has access, so check someone who isn't the owner.
+        $this->business->update(['owner_id' => User::factory()->create()->id]);
+
         setPermissionsTeamId($this->business->id);
         $this->user->revokePermissionTo('view analytics');
 
@@ -457,6 +466,9 @@ class AnalyticsTest extends TestCase
     /** @test */
     public function it_requires_financial_reports_permission_for_pl()
     {
+        // The owner always has access, so check someone who isn't the owner.
+        $this->business->update(['owner_id' => User::factory()->create()->id]);
+
         setPermissionsTeamId($this->business->id);
         $this->user->revokePermissionTo('view financial reports');
 
@@ -610,24 +622,24 @@ class AnalyticsTest extends TestCase
     public function section_analytics_lists_deposits_collected_inside_items_sold()
     {
         $this->createSalesData($this->branch1, 2, 100);
-        $clothing = \App\Models\DeviceGroup::create([
+        $clothing = DeviceGroup::create([
             'business_id' => $this->business->id, 'branch_id' => $this->branch1->id, 'name' => 'CLOTHING', 'code' => 'CLO', 'is_active' => true,
         ]);
-        $shift = \App\Models\SalesShift::create([
+        $shift = SalesShift::create([
             'shift_number' => 'SHIFT-DEP', 'business_id' => $this->business->id, 'branch_id' => $this->branch1->id,
             'user_id' => $this->user->id, 'group_id' => $clothing->id, 'start_time' => now()->subHour(),
             'opening_balance' => 0, 'status' => 'open',
         ]);
-        $customer = \App\Models\Customer::create(['business_id' => $this->business->id, 'customer_code' => 'C-1', 'name' => 'AUWAL', 'phone' => '08000000000']);
+        $customer = Customer::create(['business_id' => $this->business->id, 'customer_code' => 'C-1', 'name' => 'AUWAL', 'phone' => '08000000000']);
         $deposit = $this->createSale($this->branch1, 34000);
         $deposit->update(['sale_type' => 'deposit', 'shift_id' => $shift->id, 'customer_id' => $customer->id, 'sale_number' => 'DEP-1']);
         SaleItem::create([
             'sale_id' => $deposit->id, 'product_id' => $this->product1->id, 'product_name' => 'PRESIDENT PLUS',
             'quantity' => 4, 'unit_price' => 8500, 'subtotal' => 34000, 'total' => 34000,
         ]);
-        $method = \App\Models\PaymentMethod::create(['business_id' => $this->business->id, 'name' => 'Cash', 'type' => 'cash', 'is_active' => true]);
+        $method = PaymentMethod::create(['business_id' => $this->business->id, 'name' => 'Cash', 'type' => 'cash', 'is_active' => true]);
         foreach ([[31000, now()->subDays(25)], [3000, now()]] as [$amount, $paidAt]) {
-            \App\Models\Payment::create([
+            Payment::create([
                 'business_id' => $this->business->id, 'sale_id' => $deposit->id, 'payment_method_id' => $method->id,
                 'amount' => $amount, 'payment_date' => $paidAt, 'status' => 'completed',
             ]);
