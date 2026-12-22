@@ -63,8 +63,9 @@ class ManagerActivityTest extends TestCase
             'is_available' => true,
         ]);
 
-        $this->manager = User::factory()->create(['name' => 'Bola Manager', 'pin_code' => '481516']);
+        $this->manager = User::factory()->create(['name' => 'Bola Manager']);
         $this->manager->businesses()->attach($this->business->id, ['is_active' => true]);
+        $this->givePin($this->manager, $this->business, '481516');
         setPermissionsTeamId($this->business->id);
         $role = Role::create(['name' => 'Manager', 'guard_name' => 'api', 'business_id' => $this->business->id]);
         $role->givePermissionTo(['manage branch products', 'manage inventory', 'set branch product selling price']);
@@ -75,8 +76,9 @@ class ManagerActivityTest extends TestCase
             'business_id' => $this->business->id,
         ]);
 
-        $this->storekeeper = User::factory()->create(['name' => 'Sade Store', 'pin_code' => '271828']);
+        $this->storekeeper = User::factory()->create(['name' => 'Sade Store']);
         $this->storekeeper->businesses()->attach($this->business->id, ['is_active' => true]);
+        $this->givePin($this->storekeeper, $this->business, '271828');
         $skRole = Role::create(['name' => 'Storekeeper', 'guard_name' => 'api', 'business_id' => $this->business->id]);
         $skRole->givePermissionTo(['manage branch products', 'manage inventory']);
         DB::table('model_has_roles')->insert([
@@ -137,7 +139,7 @@ class ManagerActivityTest extends TestCase
 
     public function test_pin_check_tells_a_manager_without_a_pin_to_ask_the_owner(): void
     {
-        $this->manager->update(['pin_code' => null]);
+        $this->removePin($this->manager, $this->business);
         Sanctum::actingAs($this->manager);
 
         $this->postJson('/api/staff-pin/check', ['pin' => '000000'], $this->headers())

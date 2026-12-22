@@ -8,6 +8,7 @@ use App\Models\Business;
 use App\Models\User;
 use App\Services\ProfileImageService;
 use App\Services\RoleAuthorityService;
+use App\Services\StaffPinService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -22,7 +23,10 @@ class UserBusinessController extends Controller
 {
     use HasBranchAccess;
 
-    public function __construct(private readonly RoleAuthorityService $authority) {}
+    public function __construct(
+        private readonly RoleAuthorityService $authority,
+        private readonly StaffPinService $pins,
+    ) {}
 
     /**
      * List all users in a business
@@ -79,7 +83,8 @@ class UserBusinessController extends Controller
 
         // Get all users in this business with their pivot data
         $actor = $user;
-        $users = $query->get()->map(function (User $user) use ($businessId, $business, $actor) {
+        $pinHolders = $this->pins->holderIds((int) $businessId);
+        $users = $query->get()->map(function (User $user) use ($businessId, $business, $actor, $pinHolders) {
             $roles = $this->rolesWithBranch($user->id, (int) $businessId);
 
             return [
@@ -89,7 +94,7 @@ class UserBusinessController extends Controller
                 'profile_image' => $user->profile_image,
                 'profile_image_url' => $user->profile_image_url,
                 'is_active' => $user->pivot->is_active,
-                'has_pin' => filled($user->pin_code),
+                'has_pin' => $pinHolders->contains($user->id),
                 'joined_at' => $user->pivot->created_at,
                 'roles' => $roles,
                 'is_owner' => $user->id === $business->owner_id,
@@ -234,9 +239,8 @@ class UserBusinessController extends Controller
             fn (Role $role): bool => in_array($role->name, ['Cashier', 'Storekeeper'], true)
                 || $role->permissions()->where('name', 'use-pin-login')->exists()
         );
-        if ($hasPinLoginRole && ! $targetUser->pin_code) {
-            $generatedPin = $this->generateUniquePinCode();
-            $targetUser->update(['pin_code' => $generatedPin]);
+        if ($hasPinLoginRole) {
+            $generatedPin = $this->pins->generate($targetUser, (int) $businessId);
         }
 
         $responseData = [
@@ -574,7 +578,7 @@ class UserBusinessController extends Controller
                 'name' => $targetUser->name,
                 'email' => $targetUser->email,
                 'is_active' => $targetUser->pivot->is_active,
-                'has_pin' => filled($targetUser->pin_code),
+                'has_pin' => $this->pins->has($targetUser, (int) $businessId),
                 'is_owner' => $targetUser->id === $business->owner_id,
                 'can_manage' => $this->authority->refuseUser($user, $business, $targetUser, 'manage-users') === null,
                 'joined_at' => $targetUser->pivot->created_at,
@@ -583,22 +587,6 @@ class UserBusinessController extends Controller
                 'permissions' => $permissions->values(),
             ],
         ]);
-    }
-
-    /**
-     * Generate a unique 6-digit PIN code not already assigned to any user.
-     */
-    private function generateUniquePinCode(): string
-    {
-        $maxAttempts = 100;
-        for ($i = 0; $i < $maxAttempts; $i++) {
-            $pin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-            if (! User::where('pin_code', $pin)->exists()) {
-                return $pin;
-            }
-        }
-
-        throw new \RuntimeException('Unable to generate unique PIN code after '.$maxAttempts.' attempts.');
     }
 
     /**

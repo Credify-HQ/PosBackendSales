@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Branch;
 use App\Models\Business;
 use App\Models\User;
+use App\Services\StaffPinService;
 use App\Support\PermissionCatalog;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -268,10 +269,8 @@ class BusinessSeeder extends Seeder
         // Enable PIN login for cashier1 (demo PIN: 123456)
         $cashier1 = User::where('email', 'cashier1@acmeretail.com')->first();
         if ($cashier1) {
-            $cashier1->update([
-                'pin_code' => '123456',
-                'can_use_pin_login' => true,
-            ]);
+            $cashier1->update(['can_use_pin_login' => true]);
+            app(StaffPinService::class)->set($cashier1, $business->id, '123456');
         }
 
         app()[PermissionRegistrar::class]->forgetCachedPermissions();

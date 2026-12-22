@@ -600,7 +600,7 @@ class DepositSaleTest extends TestCase
         $res->assertJsonPath('data.total_transactions', 1);
 
         // Closing the shift should reconcile to ₦400 (not ₦700).
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
         $close = $this->actingAs($this->user)->postJson(
             "/api/shifts/{$shift->id}/close",
             [
@@ -685,8 +685,11 @@ class DepositSaleTest extends TestCase
         foreach ($permissions as $permission) {
             Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'api']);
         }
-        $staff = User::factory()->create(['pin_code' => $pin]);
+        $staff = User::factory()->create();
         $staff->businesses()->attach($this->business->id);
+        if ($pin !== null) {
+            $this->givePin($staff, $this->business, $pin);
+        }
         setPermissionsTeamId($this->business->id);
         $role = Role::create(['name' => 'role-'.uniqid(), 'guard_name' => 'api']);
         $role->givePermissionTo($permissions);

@@ -3,16 +3,22 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\LimitTillSession;
 use App\Models\BranchAuthorization;
+use App\Models\Business;
 use App\Models\DeviceGroup;
 use App\Models\DeviceRegistration;
 use App\Models\User;
 use App\Services\AccessProfileService;
 use App\Services\ProfileImageService;
 use App\Services\RoleAuthorityService;
+use App\Services\StaffPinService;
+use App\Services\TillPairingService;
+use App\Support\PinAttempts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 
 class AuthenticationController extends Controller
@@ -33,15 +39,9 @@ class AuthenticationController extends Controller
             ], 422);
         }
 
-        $branchAuthorization = BranchAuthorization::with(['business', 'branch'])
-            ->where('auth_code', $request->auth_code)
-            ->where('expires_at', '>', now())
-            ->first();
-
-        if (! $branchAuthorization) {
-            return response()->json([
-                'message' => 'Invalid or expired auth code',
-            ], 401);
+        $branchAuthorization = $this->branchAuthorization($request);
+        if ($branchAuthorization instanceof JsonResponse) {
+            return $branchAuthorization;
         }
 
         return response()->json([
@@ -75,15 +75,9 @@ class AuthenticationController extends Controller
             ], 422);
         }
 
-        $branchAuthorization = BranchAuthorization::query()
-            ->where('auth_code', $request->auth_code)
-            ->where('expires_at', '>', now())
-            ->first();
-
-        if (! $branchAuthorization) {
-            return response()->json([
-                'message' => 'Invalid or expired auth code',
-            ], 401);
+        $branchAuthorization = $this->branchAuthorization($request);
+        if ($branchAuthorization instanceof JsonResponse) {
+            return $branchAuthorization;
         }
 
         $device = DeviceRegistration::query()
@@ -124,7 +118,7 @@ class AuthenticationController extends Controller
      * Register a cashier terminal device using a valid branch authorization code (no Sanctum session).
      * Used once during POS Cashier onboarding before PIN login.
      */
-    public function registerCashierDeviceWithBranchAuthorization(Request $request)
+    public function registerCashierDeviceWithBranchAuthorization(Request $request, TillPairingService $tills)
     {
         $validator = Validator::make($request->all(), [
             'auth_code' => ['required', 'string'],
@@ -142,15 +136,9 @@ class AuthenticationController extends Controller
             ], 422);
         }
 
-        $branchAuthorization = BranchAuthorization::with(['business', 'branch'])
-            ->where('auth_code', $request->auth_code)
-            ->where('expires_at', '>', now())
-            ->first();
-
-        if (! $branchAuthorization) {
-            return response()->json([
-                'message' => 'Invalid or expired auth code',
-            ], 401);
+        $branchAuthorization = $this->branchAuthorization($request);
+        if ($branchAuthorization instanceof JsonResponse) {
+            return $branchAuthorization;
         }
 
         $businessId = (int) $branchAuthorization->business_id;
@@ -179,6 +167,7 @@ class AuthenticationController extends Controller
 
             return response()->json([
                 'message' => 'Device already registered; updated',
+                'till_key' => $tills->pair($existing),
                 'device' => $existing->fresh(),
                 'business' => $branchAuthorization->business,
                 'branch' => $branchAuthorization->branch,
@@ -203,6 +192,8 @@ class AuthenticationController extends Controller
 
         return response()->json([
             'message' => 'Device registered',
+            // The till keeps this and sends it with every PIN. It is not shown again.
+            'till_key' => $tills->pair($device),
             'device' => $device,
             'business' => $branchAuthorization->business,
             'branch' => $branchAuthorization->branch,
@@ -306,13 +297,17 @@ class AuthenticationController extends Controller
     }
 
     /**
-     * Fast login with 6-digit PIN code
-     * Only users with 'use-pin-login' permission can use this feature
+     * Sign in with a 6-digit PIN on a paired till.
+     *
+     * The PIN is only looked for in the business the till belongs to, and the sign-in only
+     * opens that business. Needs the 'use-pin-login' permission there.
      */
-    public function pinLogin(Request $request)
+    public function pinLogin(Request $request, StaffPinService $pins, TillPairingService $tills): JsonResponse
     {
         $validator = Validator::make($request->all(), [
             'pin_code' => ['required', 'string', 'size:6', 'regex:/^[0-9]{6}$/'],
+            'device_id' => ['nullable', 'string', 'max:50'],
+            'till_key' => ['nullable', 'string', 'max:100'],
         ]);
 
         if ($validator->fails()) {
@@ -321,34 +316,51 @@ class AuthenticationController extends Controller
                 'errors' => $validator->errors(),
             ], 422);
         }
-        $user = User::where('pin_code', $request->pin_code)->first();
 
+        // Apps from before tills had to say who they are
+        if (! $request->filled('device_id')) {
+            return response()->json([
+                'message' => 'Update this app to sign in with a PIN. Until then, sign in with your email.',
+                'code' => 'app_update_needed',
+            ], 426);
+        }
+
+        $till = $tills->find($request->device_id, $request->till_key);
+        if (! $till) {
+            return response()->json([
+                'message' => 'This till is not paired with a business. Ask a manager for a till setup code and pair it.',
+                'code' => 'till_not_paired',
+            ], 403);
+        }
+
+        $attempts = PinAttempts::forTill($till->id);
+        if ($refusal = $attempts->refusal()) {
+            return $refusal;
+        }
+
+        $user = $pins->findHolder((int) $till->business_id, $request->pin_code);
         if (! $user) {
+            $attempts->wrong();
+
             return response()->json([
                 'message' => 'Invalid PIN code',
             ], 401);
         }
 
-        // Check if user has permission to use PIN login in ANY business
-        $hasPermission = false;
-        $activeBusinesses = $user->businesses()->wherePivot('is_active', true)->get();
-        foreach ($activeBusinesses as $business) {
-            setPermissionsTeamId($business->id);
-            if ($user->hasPermissionTo('use-pin-login')) {
-                $hasPermission = true;
-                break;
-            }
-        }
+        $user->limitToBusiness((int) $till->business_id);
+        setPermissionsTeamId($till->business_id);
+        if (! $user->hasPermissionTo('use-pin-login')) {
+            $attempts->wrong();
 
-        if (! $hasPermission) {
             return response()->json([
                 'message' => 'You do not have permission to use PIN login',
             ], 403);
         }
 
-        $token = $user->createToken('auth_token')->plainTextToken;
+        $attempts->right();
+        $newTillKey = $tills->giveMissingKey($till);
 
-        $businesses = app(AccessProfileService::class)->forUser($user);
+        $token = $user->createToken('till', [LimitTillSession::ability((int) $till->business_id)])->plainTextToken;
 
         return response()->json([
             'message' => 'Login successful',
@@ -361,7 +373,9 @@ class AuthenticationController extends Controller
                 'profile_image' => $user->profile_image,
                 'profile_image_url' => $user->profile_image_url,
             ],
-            'businesses' => $businesses,
+            'businesses' => app(AccessProfileService::class)->forUser($user),
+            // Only the first time, for a till paired before tills had keys. The till keeps it.
+            ...($newTillKey === null ? [] : ['till_key' => $newTillKey]),
         ]);
     }
 
@@ -377,11 +391,11 @@ class AuthenticationController extends Controller
     }
 
     /**
-     * Set or update PIN code for a user
+     * Set or update a user's PIN code in the current business (X-Business-Id)
      * Requires 'manage-pin-codes' permission (or user setting their own PIN)
      * Password required only when setting your own PIN
      */
-    public function setPin(Request $request)
+    public function setPin(Request $request, StaffPinService $pins)
     {
         $authenticatedUser = $request->user();
         $isSettingOwnPin = $request->user_id == $authenticatedUser->id;
@@ -405,11 +419,10 @@ class AuthenticationController extends Controller
             ], 422);
         }
 
-        // If setting someone else's PIN, check for manage-pin-codes permission
-        if (! $isSettingOwnPin) {
-            if ($refusal = $this->refusePinChange($authenticatedUser, User::findOrFail($request->user_id))) {
-                return response()->json(['message' => $refusal], 403);
-            }
+        $targetUser = User::findOrFail($request->user_id);
+        [$business, $refusal] = $this->pinBusiness($request, $authenticatedUser, $targetUser, needsPermission: ! $isSettingOwnPin);
+        if ($refusal) {
+            return $refusal;
         }
 
         // Verify password only when setting your own PIN
@@ -419,22 +432,19 @@ class AuthenticationController extends Controller
             ], 401);
         }
 
-        // Get the target user
-        $targetUser = User::findOrFail($request->user_id);
-
-        // Check if PIN is already taken by another user
-        $existingUser = User::where('pin_code', $request->pin_code)
-            ->where('id', '!=', $targetUser->id)
-            ->first();
-
-        if ($existingUser) {
-            return response()->json([
-                'message' => 'This PIN code is already in use',
-            ], 422);
+        $attempts = PinAttempts::forChoosing($authenticatedUser->id);
+        if ($refusal = $attempts->refusal()) {
+            return $refusal;
         }
 
-        $targetUser->pin_code = $request->pin_code;
-        $targetUser->save();
+        if (! $pins->set($targetUser, $business->id, $request->pin_code)) {
+            $attempts->wrong();
+
+            return response()->json([
+                'message' => 'This PIN can\'t be used here. Choose a different one.',
+                'code' => 'pin_taken',
+            ], 422);
+        }
 
         return response()->json([
             'message' => 'PIN code set successfully',
@@ -442,10 +452,10 @@ class AuthenticationController extends Controller
     }
 
     /**
-     * Remove PIN code from a user
+     * Remove a user's PIN code in the current business (X-Business-Id)
      * Requires 'manage-pin-codes' permission
      */
-    public function removePin(Request $request)
+    public function removePin(Request $request, StaffPinService $pins)
     {
         $validator = Validator::make($request->all(), [
             'user_id' => ['required', 'integer', 'exists:users,id'],
@@ -461,8 +471,10 @@ class AuthenticationController extends Controller
 
         $authenticatedUser = $request->user();
 
-        if ($refusal = $this->refusePinChange($authenticatedUser, User::findOrFail($request->user_id))) {
-            return response()->json(['message' => $refusal], 403);
+        $targetUser = User::findOrFail($request->user_id);
+        [$business, $refusal] = $this->pinBusiness($request, $authenticatedUser, $targetUser, needsPermission: true);
+        if ($refusal) {
+            return $refusal;
         }
 
         // Verify password before allowing PIN removal
@@ -472,11 +484,7 @@ class AuthenticationController extends Controller
             ], 401);
         }
 
-        // Get the target user
-        $targetUser = User::findOrFail($request->user_id);
-
-        $targetUser->pin_code = null;
-        $targetUser->save();
+        $pins->remove($targetUser, $business->id);
 
         return response()->json([
             'message' => 'PIN code removed successfully',
@@ -531,23 +539,66 @@ class AuthenticationController extends Controller
     }
 
     /**
-     * The manager must own, or hold `manage-pin-codes` in, a business the target user belongs to,
-     * and may not change the PIN of someone with more access. Returns why not, or null.
+     * The business a PIN is being changed in: the one in X-Business-Id, or the only one the
+     * two people share. A PIN counts in one business, so only the access there matters.
+     *
+     * @return array{0: ?Business, 1: ?JsonResponse} The business, or why the PIN may not be changed
      */
-    private function refusePinChange(User $manager, User $target): ?string
+    private function pinBusiness(Request $request, User $actor, User $target, bool $needsPermission): array
     {
-        $sharedBusinesses = $manager->businesses()
+        $refuse = fn (string $message, int $status = 403): array => [null, response()->json(['message' => $message], $status)];
+
+        $shared = $actor->businesses()
             ->wherePivot('is_active', true)
             ->whereIn('businesses.id', $target->businesses()->select('businesses.id'))
             ->get();
 
-        foreach ($sharedBusinesses as $business) {
+        $askedId = $request->header('X-Business-Id') ?? $request->input('business_id');
+        if (! filled($askedId) && $shared->count() > 1) {
+            return $refuse('Choose the business this PIN is for', 400);
+        }
+
+        $business = filled($askedId) ? $shared->firstWhere('id', (int) $askedId) : $shared->first();
+        if (! $business) {
+            return $refuse($needsPermission ? 'You do not have permission to manage PIN codes' : 'You do not work in this business');
+        }
+
+        if ($needsPermission) {
             setPermissionsTeamId($business->id);
-            if ($manager->hasPermissionTo('manage-pin-codes')) {
-                return app(RoleAuthorityService::class)->refuseCredentials($manager, $target, 'manage-pin-codes');
+            if (! $actor->hasPermissionTo('manage-pin-codes')) {
+                return $refuse('You do not have permission to manage PIN codes');
+            }
+            if ($reason = app(RoleAuthorityService::class)->refuseUser($actor, $business, $target, 'manage-pin-codes')) {
+                return $refuse($reason);
             }
         }
 
-        return 'You do not have permission to manage PIN codes';
+        return [$business, null];
+    }
+
+    /** Finds the setup code. Someone who keeps sending wrong codes has to wait. */
+    private function branchAuthorization(Request $request): BranchAuthorization|JsonResponse
+    {
+        $key = 'till-setup-code:'.$request->ip();
+        if (RateLimiter::tooManyAttempts($key, (int) config('staff_pin.max_setup_code_attempts', 10))) {
+            return response()->json([
+                'message' => 'Too many wrong setup codes. Wait a minute and try again.',
+            ], 429);
+        }
+
+        $authorization = BranchAuthorization::with(['business', 'branch'])
+            ->where('auth_code', $request->auth_code)
+            ->where('expires_at', '>', now())
+            ->first();
+
+        if (! $authorization) {
+            RateLimiter::hit($key, 60);
+
+            return response()->json([
+                'message' => 'Invalid or expired auth code',
+            ], 401);
+        }
+
+        return $authorization;
     }
 }

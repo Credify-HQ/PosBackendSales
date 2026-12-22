@@ -33,7 +33,6 @@ class User extends Authenticatable
         'name',
         'email',
         'password',
-        'pin_code',
         'profile_image',
     ];
 
@@ -51,7 +50,6 @@ class User extends Authenticatable
      */
     protected $hidden = [
         'password',
-        'pin_code',
         'remember_token',
     ];
 
@@ -88,9 +86,24 @@ class User extends Authenticatable
      */
     public function businesses(): BelongsToMany
     {
-        return $this->belongsToMany(Business::class, 'user__businesses')
+        $businesses = $this->belongsToMany(Business::class, 'user__businesses')
             ->withPivot('is_active')
             ->withTimestamps();
+
+        return $this->onlyBusinessId === null
+            ? $businesses
+            : $businesses->where('businesses.id', $this->onlyBusinessId);
+    }
+
+    /** Set for a PIN sign-in, which only opens the till's business. */
+    private ?int $onlyBusinessId = null;
+
+    /** Hides the person's other businesses from this request. */
+    public function limitToBusiness(int $businessId): void
+    {
+        $this->onlyBusinessId = $businessId;
+        $this->ownedBusinesses = [];
+        $this->unsetRelation('businesses');
     }
 
     /**
@@ -109,6 +122,10 @@ class User extends Authenticatable
 
     public function ownsBusiness(int $businessId): bool
     {
+        if ($this->onlyBusinessId !== null && $businessId !== $this->onlyBusinessId) {
+            return false;
+        }
+
         return $this->ownedBusinesses[$businessId] ??= Business::query()
             ->whereKey($businessId)
             ->where('owner_id', $this->id)

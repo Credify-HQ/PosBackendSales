@@ -116,10 +116,10 @@ class RoleAuthorityService
     }
 
     /**
-     * Why the actor may not set this person's password or PIN, or null when they may.
+     * Why the actor may not set this person's password, or null when they may.
      *
-     * A password or PIN opens every business the person belongs to, so the actor
-     * needs the same authority in all of them.
+     * A password opens every business the person belongs to, so the actor needs the same
+     * authority in all of them. A PIN counts in one business only, see refuseUser().
      */
     public function refuseCredentials(User $actor, User $target, string $permission): ?string
     {

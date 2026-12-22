@@ -19,8 +19,10 @@ use App\Models\StockWriteoff;
 use App\Models\User;
 use App\Rules\OptionOfPaymentMethod;
 use App\Services\InventoryBatchService;
+use App\Services\StaffPinService;
 use App\Services\TieredPricingService;
 use App\Support\BusinessQuantityPolicy;
+use App\Support\PinAttempts;
 use App\Support\Quantity;
 use App\Support\ReportingTimezone;
 use App\Support\SaleReturns;
@@ -29,7 +31,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -479,27 +480,23 @@ class SaleReturnController extends Controller
     }
 
     /**
-     * The manager (or owner) whose own PIN this is. PINs are unique across users, so the PIN
-     * alone says who approved.
+     * The manager (or owner) whose own PIN this is. PINs are unique in a business, so the PIN
+     * says who approved.
      *
      * @return array{0: ?User, 1: ?string, 2: ?JsonResponse}
      */
     private function findManager(User $cashier, Business $business, int $branchId, string $pin): array
     {
-        $key = 'manager-pin:'.$cashier->id;
-        if (RateLimiter::tooManyAttempts($key, (int) config('staff_pin.max_attempts', 5))) {
-            return [null, null, response()->json([
-                'message' => 'Too many wrong PINs. Wait a minute and try again.',
-                'code' => 'pin_locked',
-            ], 429)];
+        $attempts = PinAttempts::forManagerApproval($cashier->id);
+        if ($refusal = $attempts->refusal()) {
+            return [null, null, $refusal];
         }
 
-        $pin = trim($pin);
-        $candidate = $pin === '' ? null : User::query()->where('pin_code', $pin)->first();
+        $candidate = app(StaffPinService::class)->findHolder($business->id, trim($pin));
         $role = $candidate ? $this->approverRole($candidate, $business, $branchId) : null;
 
         if (! $candidate || ! $role) {
-            RateLimiter::hit($key, 60);
+            $attempts->wrong();
 
             return [null, null, response()->json([
                 'message' => $candidate ? 'This is not a manager\'s PIN.' : 'Wrong PIN.',
@@ -507,7 +504,7 @@ class SaleReturnController extends Controller
             ], 422)];
         }
 
-        RateLimiter::clear($key);
+        $attempts->right();
 
         return [$candidate, $role, null];
     }

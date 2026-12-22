@@ -3,9 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\StaffPinService;
+use App\Support\PinAttempts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 
 class StaffPinController extends Controller
 {
@@ -13,33 +14,31 @@ class StaffPinController extends Controller
      * Checks the signed-in person's own PIN before a stock change is sent,
      * so the PIN box can say "Wrong PIN" straight away.
      */
-    public function check(Request $request): JsonResponse
+    public function check(Request $request, StaffPinService $pins): JsonResponse
     {
         $request->validate(['pin' => ['required', 'string', 'max:12']]);
 
         $user = $request->user();
-        if (blank($user->pin_code)) {
+        $businessId = (int) $request->current_business_id;
+        if (! $pins->has($user, $businessId)) {
             return response()->json([
                 'message' => 'You have no PIN yet. Ask the owner to set your PIN.',
                 'code' => 'pin_not_set',
             ], 422);
         }
 
-        $key = 'staff-pin:'.$user->id;
-        if (RateLimiter::tooManyAttempts($key, (int) config('staff_pin.max_attempts', 5))) {
-            return response()->json([
-                'message' => 'Too many wrong PINs. Wait a minute and try again.',
-                'code' => 'pin_locked',
-            ], 429);
+        $attempts = PinAttempts::forUser($user->id);
+        if ($refusal = $attempts->refusal()) {
+            return $refusal;
         }
 
-        if (! hash_equals((string) $user->pin_code, trim((string) $request->input('pin')))) {
-            RateLimiter::hit($key, 60);
+        if (! $pins->matches($user, $businessId, trim((string) $request->input('pin')))) {
+            $attempts->wrong();
 
             return response()->json(['message' => 'Wrong PIN.', 'code' => 'pin_wrong'], 422);
         }
 
-        RateLimiter::clear($key);
+        $attempts->right();
 
         return response()->json(['ok' => true]);
     }

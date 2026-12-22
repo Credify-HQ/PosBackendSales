@@ -11,9 +11,11 @@ use App\Models\PaymentMethod;
 use App\Models\Sale;
 use App\Models\SalesShift;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
 class SalesShiftRoutesTest extends TestCase
@@ -170,7 +172,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_can_close_shift_with_reconciliation()
     {
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
 
         // Create payment method
         $paymentMethod = PaymentMethod::create([
@@ -257,7 +259,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_close_shift_requires_pin()
     {
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -279,7 +281,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_close_shift_rejects_invalid_pin()
     {
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -302,7 +304,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_close_shift_requires_user_to_have_pin_set()
     {
-        $this->user->update(['pin_code' => null]);
+        $this->removePin($this->user, $this->business);
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -328,7 +330,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_cannot_close_already_closed_shift()
     {
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -358,7 +360,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_can_pause_and_resume_shift()
     {
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -404,7 +406,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_resume_shift_requires_pin()
     {
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -425,7 +427,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_resume_shift_rejects_invalid_pin()
     {
-        $this->user->update(['pin_code' => '123456']);
+        $this->givePin($this->user, $this->business, '123456');
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -448,7 +450,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_resume_shift_requires_user_to_have_pin_set()
     {
-        $this->user->update(['pin_code' => null]);
+        $this->removePin($this->user, $this->business);
 
         $shift = SalesShift::create([
             'shift_number' => 'SHIFT-20260125-0001',
@@ -592,7 +594,7 @@ class SalesShiftRoutesTest extends TestCase
         setPermissionsTeamId($this->business->id);
         $nonOwner->roles()->detach();
         $nonOwner->permissions()->detach();
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         $response = $this->actingAs($nonOwner)->postJson('/api/shifts', [
             'branch_id' => $this->branch->id,
@@ -708,7 +710,7 @@ class SalesShiftRoutesTest extends TestCase
 
     public function test_today_filter_lists_only_shifts_started_today()
     {
-        $this->travelTo(\Carbon\Carbon::parse('2026-10-13 12:00:00', 'UTC'));
+        $this->travelTo(Carbon::parse('2026-10-13 12:00:00', 'UTC'));
 
         $make = fn (string $number, string $start, ?string $end, string $status) => SalesShift::create([
             'shift_number' => $number,

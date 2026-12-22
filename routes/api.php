@@ -39,9 +39,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
-})->middleware('auth:sanctum');
+})->middleware(['auth:sanctum', 'till.session']);
 
-Route::put('/user', [AuthenticationController::class, 'updateProfile'])->middleware('auth:sanctum');
+Route::put('/user', [AuthenticationController::class, 'updateProfile'])->middleware(['auth:sanctum', 'till.session']);
 
 // Public auth
 Route::post('register', [AuthenticationController::class, 'register']);
@@ -52,7 +52,7 @@ Route::post('register-cashier-device', [AuthenticationController::class, 'regist
 Route::post('device-group-with-branch-auth', [AuthenticationController::class, 'setDeviceGroupWithBranchAuthorization']);
 
 // Protected routes
-Route::middleware(['auth:sanctum'])->group(function () {
+Route::middleware(['auth:sanctum', 'till.session'])->group(function () {
     // What the signed-in person can do, per business
     Route::get('my-access', [AuthenticationController::class, 'access']);
 

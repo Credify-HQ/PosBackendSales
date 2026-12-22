@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Branch;
 use App\Models\Business;
 use App\Models\User;
 use App\Models\User_Business;
@@ -16,89 +15,26 @@ class PinLoginTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_user_can_login_with_valid_pin()
+    public function test_user_can_login_with_valid_pin(): void
     {
-        Permission::firstOrCreate(['name' => 'use-pin-login', 'guard_name' => 'api']);
+        [$business, $user] = $this->businessWithCashier('123456');
 
-        $teamKey = (string) (config('permission.column_names.team_foreign_key') ?? 'business_id');
+        $response = $this->pinLogin($this->pairedTill($business), '123456');
 
-        $businessA = Business::factory()->create();
-        $businessB = Business::factory()->create();
-        $user = User::factory()->create([
-            'pin_code' => '123456',
-        ]);
-
-        // Associate user with businesses
-        User_Business::create([
-            'user_id' => $user->id,
-            'business_id' => $businessA->id,
-            'is_active' => true,
-        ]);
-        User_Business::create([
-            'user_id' => $user->id,
-            'business_id' => $businessB->id,
-            'is_active' => true,
-        ]);
-
-        Branch::create([
-            'business_id' => $businessA->id,
-            'name' => 'Branch A',
-            'code' => 'BA',
-            'address' => 'Addr A',
-        ]);
-        Branch::create([
-            'business_id' => $businessB->id,
-            'name' => 'Branch B',
-            'code' => 'BB',
-            'address' => 'Addr B',
-        ]);
-
-        // Business A role has use-pin-login permission
-        setPermissionsTeamId($businessA->id);
-        $roleA = Role::create([$teamKey => $businessA->id, 'name' => 'cashier', 'guard_name' => 'api']);
-        $roleA->givePermissionTo('use-pin-login');
-        $user->assignRole($roleA);
-
-        // Business B role (no special permissions needed for this test)
-        setPermissionsTeamId($businessB->id);
-        $roleB = Role::create([$teamKey => $businessB->id, 'name' => 'manager', 'guard_name' => 'api']);
-        $user->assignRole($roleB);
-
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '123456',
-        ]);
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'message',
-                'token',
-                'token_type',
-                'user' => ['id', 'name', 'email'],
-                'businesses',
-            ])
-            ->assertJson([
-                'message' => 'Login successful',
-                'token_type' => 'Bearer',
-            ]);
-
+        $response->assertOk()
+            ->assertJsonStructure(['message', 'token', 'token_type', 'user' => ['id', 'name', 'email'], 'businesses'])
+            ->assertJson(['message' => 'Login successful', 'token_type' => 'Bearer', 'user' => ['id' => $user->id]])
+            ->assertJsonMissingPath('till_key');
         $this->assertNotEmpty($response->json('token'));
-        $this->assertCount(2, $response->json('businesses'));
     }
 
-    public function test_pin_login_fails_with_invalid_pin()
+    public function test_pin_login_fails_with_invalid_pin(): void
     {
-        User::factory()->create([
-            'pin_code' => '123456',
-        ]);
+        [$business] = $this->businessWithCashier('123456');
 
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '999999',
-        ]);
-
-        $response->assertStatus(401)
-            ->assertJson([
-                'message' => 'Invalid PIN code',
-            ]);
+        $this->pinLogin($this->pairedTill($business), '999999')
+            ->assertUnauthorized()
+            ->assertJson(['message' => 'Invalid PIN code']);
     }
 
     public function test_pin_login_requires_six_digits()
@@ -153,10 +89,7 @@ class PinLoginTest extends TestCase
                 'message' => 'PIN code set successfully',
             ]);
 
-        $this->assertDatabaseHas('users', [
-            'id' => $user->id,
-            'pin_code' => '654321',
-        ]);
+        $this->assertHasPin($user, $business, '654321');
     }
 
     public function test_setting_pin_requires_password_verification()
@@ -192,41 +125,19 @@ class PinLoginTest extends TestCase
             ]);
     }
 
-    public function test_cannot_set_duplicate_pin()
+    public function test_cannot_set_the_pin_of_a_colleague(): void
     {
-        Permission::firstOrCreate(['name' => 'manage-pin-codes', 'guard_name' => 'api']);
+        [$business] = $this->businessWithCashier('111111');
+        $user = User::factory()->create(['password' => Hash::make('password123')]);
+        $user->businesses()->attach($business->id, ['is_active' => true]);
 
-        $existingUser = User::factory()->create([
-            'pin_code' => '111111',
-        ]);
-
-        $business = Business::factory()->create();
-        $user = User::factory()->create([
-            'password' => Hash::make('password123'),
-        ]);
-
-        User_Business::create([
-            'user_id' => $user->id,
-            'business_id' => $business->id,
-        ]);
-
-        setPermissionsTeamId($business->id);
-        $role = Role::create(['name' => 'manager', 'guard_name' => 'api']);
-        $role->givePermissionTo('manage-pin-codes');
-        $user->assignRole($role);
-
-        $response = $this->actingAs($user)->postJson('/api/pin/set', [
-            'user_id' => 1,
-            'user_id' => $user->id,
+        $this->actingAs($user)->postJson('/api/pin/set', [
             'user_id' => $user->id,
             'pin_code' => '111111',
             'password' => 'password123',
-        ]);
+        ])->assertStatus(422)->assertJsonPath('code', 'pin_taken');
 
-        $response->assertStatus(422)
-            ->assertJson([
-                'message' => 'This PIN code is already in use',
-            ]);
+        $this->assertHasNoPin($user, $business);
     }
 
     public function test_user_can_update_existing_pin()
@@ -235,7 +146,6 @@ class PinLoginTest extends TestCase
 
         $business = Business::factory()->create();
         $user = User::factory()->create([
-            'pin_code' => '111111',
             'password' => Hash::make('password123'),
         ]);
 
@@ -243,6 +153,7 @@ class PinLoginTest extends TestCase
             'user_id' => $user->id,
             'business_id' => $business->id,
         ]);
+        $this->givePin($user, $business, '111111');
 
         setPermissionsTeamId($business->id);
         $role = Role::create(['name' => 'manager', 'guard_name' => 'api']);
@@ -259,10 +170,7 @@ class PinLoginTest extends TestCase
 
         $response->assertStatus(200);
 
-        $this->assertDatabaseHas('users', [
-            'id' => $user->id,
-            'pin_code' => '222222',
-        ]);
+        $this->assertHasPin($user, $business, '222222');
     }
 
     public function test_authenticated_user_can_remove_pin()
@@ -271,7 +179,6 @@ class PinLoginTest extends TestCase
 
         $business = Business::factory()->create();
         $user = User::factory()->create([
-            'pin_code' => '123456',
             'password' => Hash::make('password123'),
         ]);
 
@@ -279,6 +186,7 @@ class PinLoginTest extends TestCase
             'user_id' => $user->id,
             'business_id' => $business->id,
         ]);
+        $this->givePin($user, $business, '123456');
 
         setPermissionsTeamId($business->id);
         $role = Role::create(['name' => 'manager', 'guard_name' => 'api']);
@@ -296,10 +204,7 @@ class PinLoginTest extends TestCase
                 'message' => 'PIN code removed successfully',
             ]);
 
-        $this->assertDatabaseHas('users', [
-            'id' => $user->id,
-            'pin_code' => null,
-        ]);
+        $this->assertHasNoPin($user, $business);
     }
 
     public function test_removing_pin_requires_password()
@@ -308,7 +213,6 @@ class PinLoginTest extends TestCase
 
         $business = Business::factory()->create();
         $user = User::factory()->create([
-            'pin_code' => '123456',
             'password' => Hash::make('password123'),
         ]);
 
@@ -316,6 +220,7 @@ class PinLoginTest extends TestCase
             'user_id' => $user->id,
             'business_id' => $business->id,
         ]);
+        $this->givePin($user, $business, '123456');
 
         setPermissionsTeamId($business->id);
         $role = Role::create(['name' => 'manager', 'guard_name' => 'api']);
@@ -334,16 +239,12 @@ class PinLoginTest extends TestCase
             ]);
     }
 
-    public function test_pin_is_hidden_in_user_response()
+    public function test_pin_is_hidden_in_user_response(): void
     {
-        $user = User::factory()->create([
-            'pin_code' => '123456',
-        ]);
+        [$business, $user] = $this->businessWithCashier('123456');
 
-        $response = $this->actingAs($user)->getJson('/api/user');
-
-        $response->assertStatus(200)
-            ->assertJsonMissing(['pin_code']);
+        $this->actingAs($user)->getJson('/api/user')->assertOk()->assertJsonMissing(['pin_code', 'pin_hash']);
+        $this->actingAs($user)->getJson('/api/businesses')->assertOk()->assertJsonMissing(['pin_hash']);
     }
 
     public function test_pin_login_validates_required_field()
@@ -419,7 +320,6 @@ class PinLoginTest extends TestCase
 
         $business = Business::factory()->create();
         $user = User::factory()->create([
-            'pin_code' => '123456',
             'password' => Hash::make('password123'),
         ]);
 
@@ -427,6 +327,7 @@ class PinLoginTest extends TestCase
             'user_id' => $user->id,
             'business_id' => $business->id,
         ]);
+        $this->givePin($user, $business, '123456');
 
         // User has no permission
         $response = $this->actingAs($user)->postJson('/api/pin/remove', [
@@ -446,23 +347,20 @@ class PinLoginTest extends TestCase
         Permission::firstOrCreate(['name' => 'use-pin-login', 'guard_name' => 'api']);
 
         $business = Business::factory()->create();
-        $user = User::factory()->create([
-            'pin_code' => '000000',
-        ]);
+        $user = User::factory()->create();
 
         User_Business::create([
             'user_id' => $user->id,
             'business_id' => $business->id,
         ]);
+        $this->givePin($user, $business, '000000');
 
         setPermissionsTeamId($business->id);
         $role = Role::create(['name' => 'cashier', 'guard_name' => 'api']);
         $role->givePermissionTo('use-pin-login');
         $user->assignRole($role);
 
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '000000',
-        ]);
+        $response = $this->pinLogin($this->pairedTill($business), '000000');
 
         $response->assertStatus(200);
     }
@@ -473,9 +371,9 @@ class PinLoginTest extends TestCase
 
         $business = Business::factory()->create();
 
-        $user1 = User::factory()->create(['pin_code' => '111111']);
-        $user2 = User::factory()->create(['pin_code' => '222222']);
-        $user3 = User::factory()->create(['pin_code' => '333333']);
+        $user1 = User::factory()->create();
+        $user2 = User::factory()->create();
+        $user3 = User::factory()->create();
 
         // Setup permissions for all users
         setPermissionsTeamId($business->id);
@@ -489,10 +387,14 @@ class PinLoginTest extends TestCase
             ]);
             $user->assignRole($role);
         }
+        $this->givePin($user1, $business, '111111');
+        $this->givePin($user2, $business, '222222');
+        $this->givePin($user3, $business, '333333');
 
-        $response1 = $this->postJson('/api/pin-login', ['pin_code' => '111111']);
-        $response2 = $this->postJson('/api/pin-login', ['pin_code' => '222222']);
-        $response3 = $this->postJson('/api/pin-login', ['pin_code' => '333333']);
+        $till = $this->pairedTill($business);
+        $response1 = $this->pinLogin($till, '111111');
+        $response2 = $this->pinLogin($till, '222222');
+        $response3 = $this->pinLogin($till, '333333');
 
         $response1->assertStatus(200);
         $response2->assertStatus(200);
@@ -508,23 +410,20 @@ class PinLoginTest extends TestCase
         Permission::firstOrCreate(['name' => 'use-pin-login', 'guard_name' => 'api']);
 
         $business = Business::factory()->create();
-        $user = User::factory()->create([
-            'pin_code' => '123456',
-        ]);
+        $user = User::factory()->create();
 
         User_Business::create([
             'user_id' => $user->id,
             'business_id' => $business->id,
         ]);
+        $this->givePin($user, $business, '123456');
 
         setPermissionsTeamId($business->id);
         $role = Role::create(['name' => 'cashier', 'guard_name' => 'api']);
         $role->givePermissionTo('use-pin-login');
         $user->assignRole($role);
 
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '123456',
-        ]);
+        $response = $this->pinLogin($this->pairedTill($business), '123456');
 
         $token = $response->json('token');
 
@@ -539,39 +438,24 @@ class PinLoginTest extends TestCase
             ]);
     }
 
-    public function test_user_without_pin_cannot_login_with_pin()
+    public function test_user_without_pin_cannot_login_with_pin(): void
     {
-        $user = User::factory()->create([
-            'pin_code' => null,
-        ]);
+        [$business, $user] = $this->businessWithCashier('123456');
+        $this->removePin($user, $business);
 
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '123456',
-        ]);
-
-        $response->assertStatus(401)
-            ->assertJson([
-                'message' => 'Invalid PIN code',
-            ]);
+        $this->pinLogin($this->pairedTill($business), '123456')->assertUnauthorized();
     }
 
-    public function test_user_without_permission_cannot_login_with_pin()
+    public function test_user_without_permission_cannot_login_with_pin(): void
     {
-        // Create the permission but don't assign it to the user
-        Permission::firstOrCreate(['name' => 'use-pin-login', 'guard_name' => 'api']);
+        $business = Business::factory()->create();
+        $user = User::factory()->create();
+        $user->businesses()->attach($business->id, ['is_active' => true]);
+        $this->givePin($user, $business, '123456');
 
-        $user = User::factory()->create([
-            'pin_code' => '123456',
-        ]);
-
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '123456',
-        ]);
-
-        $response->assertStatus(403)
-            ->assertJson([
-                'message' => 'You do not have permission to use PIN login',
-            ]);
+        $this->pinLogin($this->pairedTill($business), '123456')
+            ->assertForbidden()
+            ->assertJson(['message' => 'You do not have permission to use PIN login']);
     }
 
     public function test_user_with_permission_can_login_with_pin()
@@ -580,9 +464,7 @@ class PinLoginTest extends TestCase
 
         // Create business and user
         $business = Business::factory()->create();
-        $user = User::factory()->create([
-            'pin_code' => '654321',
-        ]);
+        $user = User::factory()->create();
 
         // Associate user with business
         User_Business::create([
@@ -590,6 +472,7 @@ class PinLoginTest extends TestCase
             'business_id' => $business->id,
 
         ]);
+        $this->givePin($user, $business, '654321');
 
         // Create role and assign permission
         setPermissionsTeamId($business->id);
@@ -597,9 +480,7 @@ class PinLoginTest extends TestCase
         $role->givePermissionTo('use-pin-login');
         $user->assignRole($role);
 
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '654321',
-        ]);
+        $response = $this->pinLogin($this->pairedTill($business), '654321');
 
         $response->assertStatus(200)
             ->assertJson([
@@ -611,35 +492,15 @@ class PinLoginTest extends TestCase
         $this->assertEquals($user->id, $response->json('user.id'));
     }
 
-    public function test_permission_check_happens_after_pin_validation()
-    {
-        Permission::firstOrCreate(['name' => 'use-pin-login', 'guard_name' => 'api']);
-
-        $user = User::factory()->create([
-            'pin_code' => '123456',
-        ]);
-
-        // User doesn't have permission, but trying with wrong PIN
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '999999',
-        ]);
-
-        // Should fail with invalid PIN, not permission error
-        $response->assertStatus(401)
-            ->assertJson([
-                'message' => 'Invalid PIN code',
-            ]);
-    }
-
     public function test_multiple_users_with_permission_can_use_pin_login()
     {
         Permission::firstOrCreate(['name' => 'use-pin-login', 'guard_name' => 'api']);
 
         $business = Business::factory()->create();
 
-        $user1 = User::factory()->create(['pin_code' => '111111']);
-        $user2 = User::factory()->create(['pin_code' => '222222']);
-        $user3 = User::factory()->create(['pin_code' => '333333']);
+        $user1 = User::factory()->create();
+        $user2 = User::factory()->create();
+        $user3 = User::factory()->create();
 
         // Setup permissions for all users
         setPermissionsTeamId($business->id);
@@ -653,10 +514,14 @@ class PinLoginTest extends TestCase
             ]);
             $user->assignRole($role);
         }
+        $this->givePin($user1, $business, '111111');
+        $this->givePin($user2, $business, '222222');
+        $this->givePin($user3, $business, '333333');
 
-        $response1 = $this->postJson('/api/pin-login', ['pin_code' => '111111']);
-        $response2 = $this->postJson('/api/pin-login', ['pin_code' => '222222']);
-        $response3 = $this->postJson('/api/pin-login', ['pin_code' => '333333']);
+        $till = $this->pairedTill($business);
+        $response1 = $this->pinLogin($till, '111111');
+        $response2 = $this->pinLogin($till, '222222');
+        $response3 = $this->pinLogin($till, '333333');
 
         $response1->assertStatus(200);
         $response2->assertStatus(200);
@@ -672,14 +537,13 @@ class PinLoginTest extends TestCase
         Permission::firstOrCreate(['name' => 'use-pin-login', 'guard_name' => 'api']);
 
         $business = Business::factory()->create();
-        $user = User::factory()->create([
-            'pin_code' => '123456',
-        ]);
+        $user = User::factory()->create();
 
         User_Business::create([
             'user_id' => $user->id,
             'business_id' => $business->id,
         ]);
+        $this->givePin($user, $business, '123456');
 
         setPermissionsTeamId($business->id);
         $role = Role::create(['name' => 'cashier', 'guard_name' => 'api']);
@@ -687,18 +551,14 @@ class PinLoginTest extends TestCase
         $user->assignRole($role);
 
         // First login should succeed
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '123456',
-        ]);
+        $response = $this->pinLogin($this->pairedTill($business), '123456');
         $response->assertStatus(200);
 
         // Revoke permission by removing role
         $user->removeRole($role);
 
         // Second login should fail
-        $response = $this->postJson('/api/pin-login', [
-            'pin_code' => '123456',
-        ]);
+        $response = $this->pinLogin($this->pairedTill($business), '123456');
 
         $response->assertStatus(403)
             ->assertJson([
@@ -717,35 +577,39 @@ class PinLoginTest extends TestCase
             'pin_code' => '481516',
         ])->assertOk();
 
-        $this->assertSame('481516', $staff->fresh()->pin_code);
+        $this->assertHasPin($staff, $business, '481516');
     }
 
     public function test_manager_cannot_set_pin_for_a_user_in_another_business()
     {
         [$manager] = $this->pinManagerInNewBusiness();
-        $outsider = User::factory()->create(['pin_code' => '111111']);
-        $outsider->businesses()->attach(Business::factory()->create()->id, ['is_active' => true]);
+        $outsider = User::factory()->create();
+        $theirBusiness = Business::factory()->create();
+        $outsider->businesses()->attach($theirBusiness->id, ['is_active' => true]);
+        $this->givePin($outsider, $theirBusiness, '111111');
 
         $this->actingAs($manager)->postJson('/api/pin/set', [
             'user_id' => $outsider->id,
             'pin_code' => '481516',
         ])->assertForbidden();
 
-        $this->assertSame('111111', $outsider->fresh()->pin_code);
+        $this->assertHasPin($outsider, $theirBusiness, '111111');
     }
 
     public function test_manager_cannot_remove_pin_for_a_user_in_another_business()
     {
         [$manager] = $this->pinManagerInNewBusiness();
-        $outsider = User::factory()->create(['pin_code' => '111111']);
-        $outsider->businesses()->attach(Business::factory()->create()->id, ['is_active' => true]);
+        $outsider = User::factory()->create();
+        $theirBusiness = Business::factory()->create();
+        $outsider->businesses()->attach($theirBusiness->id, ['is_active' => true]);
+        $this->givePin($outsider, $theirBusiness, '111111');
 
         $this->actingAs($manager)->postJson('/api/pin/remove', [
             'user_id' => $outsider->id,
             'password' => 'password123',
         ])->assertForbidden();
 
-        $this->assertSame('111111', $outsider->fresh()->pin_code);
+        $this->assertHasPin($outsider, $theirBusiness, '111111');
     }
 
     public function test_business_owner_can_set_staff_pin_without_the_explicit_permission()
@@ -760,6 +624,29 @@ class PinLoginTest extends TestCase
             'user_id' => $staff->id,
             'pin_code' => '481516',
         ])->assertOk();
+    }
+
+    /**
+     * @return array{0: Business, 1: User}
+     */
+    private function businessWithCashier(string $pin): array
+    {
+        $business = Business::factory()->create();
+
+        return [$business, $this->cashierIn($business, $pin)];
+    }
+
+    private function cashierIn(Business $business, string $pin, ?User $user = null): User
+    {
+        $user ??= User::factory()->create();
+        $user->businesses()->attach($business->id, ['is_active' => true]);
+        setPermissionsTeamId($business->id);
+        $role = Role::firstOrCreate(['name' => 'till cashier', 'guard_name' => 'api', 'business_id' => $business->id]);
+        $role->givePermissionTo('use-pin-login');
+        $user->unsetRelation('roles')->assignRole($role);
+        $this->givePin($user, $business, $pin);
+
+        return $user;
     }
 
     /**

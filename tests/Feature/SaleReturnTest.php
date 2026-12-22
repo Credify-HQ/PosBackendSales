@@ -64,17 +64,20 @@ class SaleReturnTest extends TestCase
             Permission::firstOrCreate(['name' => $name, 'guard_name' => 'api']);
         }
 
-        $this->owner = User::factory()->create(['pin_code' => '111111']);
+        $this->owner = User::factory()->create();
         $this->business = Business::create(['name' => 'Shop', 'owner_id' => $this->owner->id]);
         $this->branch = Branch::create([
             'name' => 'Main', 'code' => 'MAIN', 'business_id' => $this->business->id, 'address' => 'x',
         ]);
 
-        $this->manager = User::factory()->create(['pin_code' => '222222', 'name' => 'Yusuf Sambo']);
-        $this->cashier = User::factory()->create(['pin_code' => '333333', 'name' => 'Fatima']);
+        $this->manager = User::factory()->create(['name' => 'Yusuf Sambo']);
+        $this->cashier = User::factory()->create(['name' => 'Fatima']);
         foreach ([$this->owner, $this->manager, $this->cashier] as $user) {
             $user->businesses()->attach($this->business->id, ['is_active' => true]);
         }
+        $this->givePin($this->owner, $this->business, '111111');
+        $this->givePin($this->manager, $this->business, '222222');
+        $this->givePin($this->cashier, $this->business, '333333');
 
         setPermissionsTeamId($this->business->id);
         $managerRole = Role::create(['name' => 'Manager', 'guard_name' => 'api', 'business_id' => $this->business->id]);

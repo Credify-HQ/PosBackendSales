@@ -35,13 +35,14 @@ class DeviceGroupRoutesTest extends TestCase
         Permission::firstOrCreate(['name' => 'view all shifts', 'guard_name' => 'api']);
         Permission::firstOrCreate(['name' => 'view user shift', 'guard_name' => 'api']);
 
-        $this->user = User::factory()->create(['pin_code' => '123456']);
+        $this->user = User::factory()->create();
         $this->business = Business::create([
             'name' => 'Test Business',
             'description' => 'Test',
             'owner_id' => $this->user->id,
         ]);
         $this->user->businesses()->attach($this->business->id);
+        $this->givePin($this->user, $this->business, '123456');
 
         $this->branch = Branch::create([
             'name' => 'Main Branch',

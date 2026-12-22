@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Business;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -219,13 +220,14 @@ class UserBusinessRoutesTest extends TestCase
         $this->assertNotNull($pinCode);
         $this->assertMatchesRegularExpression('/^[0-9]{6}$/', $pinCode);
 
-        $this->thirdUser->refresh();
-        $this->assertSame($pinCode, $this->thirdUser->pin_code);
+        $this->assertHasPin($this->thirdUser, $this->business, $pinCode);
     }
 
-    public function test_adding_cashier_with_existing_pin_does_not_overwrite_or_return_pin(): void
+    public function test_adding_cashier_from_another_business_gives_them_a_pin_for_this_one_only(): void
     {
-        $this->thirdUser->update(['pin_code' => '123456']);
+        $otherBusiness = Business::factory()->create();
+        $this->thirdUser->businesses()->attach($otherBusiness->id, ['is_active' => true]);
+        $this->givePin($this->thirdUser, $otherBusiness, '123456');
 
         $cashierRole = Role::create([
             'name' => 'Cashier',
@@ -244,10 +246,8 @@ class UserBusinessRoutesTest extends TestCase
             ]);
 
         $response->assertStatus(201);
-        $this->assertArrayNotHasKey('pin_code', $response->json('data'));
-
-        $this->thirdUser->refresh();
-        $this->assertSame('123456', $this->thirdUser->pin_code);
+        $this->assertHasPin($this->thirdUser, $this->business, $response->json('data.pin_code'));
+        $this->assertHasPin($this->thirdUser, $otherBusiness, '123456');
     }
 
     public function test_cannot_add_user_twice_to_business()
@@ -476,13 +476,13 @@ class UserBusinessRoutesTest extends TestCase
         ]);
 
         // Assign a role
-        $role = \Spatie\Permission\Models\Role::create([
+        $role = Role::create([
             'name' => 'Test Role',
             'guard_name' => 'api',
             'business_id' => $this->business->id,
         ]);
 
-        \Illuminate\Support\Facades\DB::table('model_has_roles')->insert([
+        DB::table('model_has_roles')->insert([
             'role_id' => $role->id,
             'model_type' => User::class,
             'model_id' => $this->otherUser->id,

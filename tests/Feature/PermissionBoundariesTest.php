@@ -103,7 +103,7 @@ class PermissionBoundariesTest extends TestCase
         $this->as($manager)->deleteJson($url)->assertForbidden();
         $this->as($manager)->postJson('/api/roles/remove', ['user_id' => $this->owner->id, 'role_id' => $this->roles['Owner']])->assertForbidden();
 
-        $this->assertNull($this->owner->fresh()->pin_code);
+        $this->assertHasNoPin($this->owner, $this->business);
         $this->assertFalse(Hash::check('new-password', $this->owner->fresh()->password));
     }
 
@@ -122,7 +122,7 @@ class PermissionBoundariesTest extends TestCase
         $this->as($manager)->putJson("/api/business-users/{$cashier->id}", ['is_active' => false])->assertOk();
     }
 
-    public function test_password_and_pin_of_someone_in_another_business_cannot_be_changed(): void
+    public function test_password_of_someone_in_another_business_cannot_be_changed(): void
     {
         // Anyone can be added to a business by email, so this must not open their other businesses.
         $stranger = User::factory()->create();
@@ -130,7 +130,10 @@ class PermissionBoundariesTest extends TestCase
         $this->as($this->owner)->postJson('/api/business-users', ['email' => $stranger->email, 'name' => 'Stranger'])->assertCreated();
 
         $this->as($this->owner)->putJson("/api/business-users/{$stranger->id}/set-password", [])->assertForbidden();
-        $this->as($this->owner)->postJson('/api/pin/set', ['user_id' => $stranger->id, 'pin_code' => '135790'])->assertForbidden();
+
+        // A PIN only counts in the business it was set in, so that one may be set.
+        $this->as($this->owner)->postJson('/api/pin/set', ['user_id' => $stranger->id, 'pin_code' => '135790'])->assertOk();
+        $this->assertHasNoPin($stranger, Business::query()->where('name', 'Other Shop')->sole());
     }
 
     public function test_branch_manager_can_only_give_access_to_their_branch(): void
@@ -256,7 +259,7 @@ class PermissionBoundariesTest extends TestCase
     {
         $manager = $this->member('Manager');
         $cashier = $this->member('Cashier');
-        $cashier->forceFill(['pin_code' => '482915'])->save();
+        $this->givePin($cashier, $this->business, '482915');
 
         $list = $this->as($manager)->getJson('/api/business-users')->assertOk();
         $rows = collect($list->json('data'))->keyBy('id');

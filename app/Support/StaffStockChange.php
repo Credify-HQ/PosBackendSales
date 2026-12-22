@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Business;
 use App\Models\User;
+use App\Services\StaffPinService;
 use Illuminate\Http\Request;
 
 /**
@@ -85,9 +86,10 @@ class StaffStockChange
 
     public static function pinMatches(Request $request): bool
     {
-        $pin = self::sentPin($request);
-        $own = (string) ($request->user()?->pin_code ?? '');
+        $user = $request->user();
+        $businessId = self::businessId($request);
 
-        return $pin !== '' && $own !== '' && hash_equals($own, $pin);
+        return $user instanceof User && $businessId
+            && app(StaffPinService::class)->matches($user, $businessId, self::sentPin($request));
     }
 }

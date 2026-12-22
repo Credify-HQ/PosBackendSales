@@ -25,6 +25,7 @@ use App\Models\SalesShift;
 use App\Models\StockWriteoff;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\StaffPinService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -245,7 +246,7 @@ class E2ePlaywrightSeeder extends Seeder
         ]);
         $storekeeperRole->givePermissionTo(['manage inventory', 'manage branch products', 'use-pin-login']);
         $storekeeper->assignRole($storekeeperRole);
-        $storekeeper->update(['pin_code' => '123456']);
+        app(StaffPinService::class)->set($storekeeper, $business->id, '123456');
 
         BranchAuthorization::create([
             'user_id' => $owner->id,

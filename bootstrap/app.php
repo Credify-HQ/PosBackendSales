@@ -1,8 +1,15 @@
 <?php
 
+use App\Http\Middleware\LimitTillSession;
+use App\Http\Middleware\RecordManagerActivity;
+use App\Http\Middleware\SetBusinessContext;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Validation\ValidationException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -13,8 +20,9 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->alias([
-            'business.context' => \App\Http\Middleware\SetBusinessContext::class,
-            'manager.activity' => \App\Http\Middleware\RecordManagerActivity::class,
+            'business.context' => SetBusinessContext::class,
+            'till.session' => LimitTillSession::class,
+            'manager.activity' => RecordManagerActivity::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
@@ -26,13 +34,13 @@ return Application::configure(basePath: dirname(__DIR__))
                 // Determine status code from exception
                 if (method_exists($e, 'getStatusCode')) {
                     $statusCode = $e->getStatusCode();
-                } elseif ($e instanceof \Illuminate\Auth\AuthenticationException) {
+                } elseif ($e instanceof AuthenticationException) {
                     $statusCode = 401;
-                } elseif ($e instanceof \Illuminate\Auth\Access\AuthorizationException) {
+                } elseif ($e instanceof AuthorizationException) {
                     $statusCode = 403;
-                } elseif ($e instanceof \Illuminate\Database\Eloquent\ModelNotFoundException) {
+                } elseif ($e instanceof ModelNotFoundException) {
                     $statusCode = 404;
-                } elseif ($e instanceof \Illuminate\Validation\ValidationException) {
+                } elseif ($e instanceof ValidationException) {
                     $statusCode = 422;
                 }
 
@@ -42,7 +50,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 ];
 
                 // Add validation errors for ValidationException
-                if ($e instanceof \Illuminate\Validation\ValidationException) {
+                if ($e instanceof ValidationException) {
                     $response['errors'] = $e->errors();
                 }
 

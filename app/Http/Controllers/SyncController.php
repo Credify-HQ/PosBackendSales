@@ -29,6 +29,7 @@ use App\Models\SyncSession;
 use App\Services\GoodsReceivingService;
 use App\Services\InventoryBatchService;
 use App\Services\TieredPricingService;
+use App\Services\TillPairingService;
 use App\Support\BusinessQuantityPolicy;
 use App\Support\BusinessSettings;
 use App\Support\Quantity;
@@ -129,6 +130,12 @@ class SyncController extends Controller
             'capabilities' => $request->capabilities ?? [],
             'metadata' => $request->metadata ?? [],
         ]);
+
+        // Staff can sign in with a PIN on this device if it was added by someone who could also
+        // have made a setup code for it. Anyone else's device needs a code first.
+        if ($user->hasPermissionTo('manage-branches')) {
+            app(TillPairingService::class)->trust($device);
+        }
 
         return response()->json([
             'device' => $device,

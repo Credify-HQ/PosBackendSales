@@ -7,11 +7,15 @@ use App\Http\Traits\HasBranchAccess;
 use App\Models\Branch;
 use App\Models\DeviceRegistration;
 use App\Models\SalesShift;
+use App\Models\User;
+use App\Services\StaffPinService;
+use App\Support\PinAttempts;
 use App\Support\ReportingTimezone;
 use App\Support\SalesProfit;
 use App\Support\ShiftMoney;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -698,14 +702,8 @@ class SalesShiftController extends Controller
             return response()->json(['message' => 'You can only close your own shifts'], 403);
         }
 
-        if (empty($user->pin_code)) {
-            return response()->json([
-                'message' => 'PIN verification required to close a shift. Set a PIN in your account first.',
-            ], 400);
-        }
-
-        if ($user->pin_code !== $validated['pin_code']) {
-            return response()->json(['message' => 'Invalid PIN code'], 401);
+        if ($refusal = $this->refuseOwnPin($user, (int) $businessId, $validated['pin_code'], 'close')) {
+            return $refusal;
         }
 
         DB::beginTransaction();
@@ -834,14 +832,8 @@ class SalesShiftController extends Controller
             'pin_code' => ['required', 'string', 'size:6', 'regex:/^[0-9]{6}$/'],
         ]);
 
-        if (empty($user->pin_code)) {
-            return response()->json([
-                'message' => 'PIN verification required to resume a shift. Set a PIN in your account first.',
-            ], 400);
-        }
-
-        if ($user->pin_code !== $validated['pin_code']) {
-            return response()->json(['message' => 'Invalid PIN code'], 401);
+        if ($refusal = $this->refuseOwnPin($user, (int) $businessId, $validated['pin_code'], 'resume')) {
+            return $refusal;
         }
 
         $shift->status = 'open';
@@ -1398,5 +1390,31 @@ class SalesShiftController extends Controller
         ];
 
         return $shift;
+    }
+
+    /** The answer to send when this is not the person's own PIN, or null when it is. */
+    private function refuseOwnPin(User $user, int $businessId, string $pin, string $action): ?JsonResponse
+    {
+        $pins = app(StaffPinService::class);
+        if (! $pins->has($user, $businessId)) {
+            return response()->json([
+                'message' => "PIN verification required to {$action} a shift. Set a PIN in your account first.",
+            ], 400);
+        }
+
+        $attempts = PinAttempts::forUser($user->id);
+        if ($refusal = $attempts->refusal()) {
+            return $refusal;
+        }
+
+        if (! $pins->matches($user, $businessId, $pin)) {
+            $attempts->wrong();
+
+            return response()->json(['message' => 'Invalid PIN code'], 401);
+        }
+
+        $attempts->right();
+
+        return null;
     }
 }

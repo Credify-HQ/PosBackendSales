@@ -30,7 +30,10 @@ class DeviceRegistration extends Model
         'metadata',
     ];
 
+    protected $hidden = ['till_key_hash'];
+
     protected $casts = [
+        'till_paired_at' => 'datetime',
         'last_seen_at' => 'datetime',
         'last_sync_at' => 'datetime',
         'total_syncs' => 'integer',
