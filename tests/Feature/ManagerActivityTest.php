@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 use Tests\Traits\SeedsPermissions;
 
@@ -84,7 +85,7 @@ class ManagerActivityTest extends TestCase
             'model_id' => $this->storekeeper->id,
             'business_id' => $this->business->id,
         ]);
-        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
     }
 
     private function headers(array $extra = []): array
@@ -148,7 +149,7 @@ class ManagerActivityTest extends TestCase
     {
         Sanctum::actingAs($this->storekeeper);
 
-        $this->putJson("/api/branch-products/{$this->bp->id}", ['selling_price' => 12], $this->headers(['X-Staff-Pin' => '271828']))
+        $this->putJson("/api/branch-products/{$this->bp->id}", ['shelf_quantity' => 12], $this->headers(['X-Staff-Pin' => '271828']))
             ->assertSuccessful();
 
         $activity = ManagerActivity::sole();

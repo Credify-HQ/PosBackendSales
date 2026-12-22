@@ -19,6 +19,7 @@ use App\Support\BusinessQuantityPolicy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -337,6 +338,12 @@ class BranchProductController extends Controller
             return response()->json([
                 'message' => 'Product already exists in this branch. Use update endpoint to modify.',
             ], 422);
+        }
+
+        // A new branch product starts at the product's own price. A discount on top changes it.
+        $newBranchProduct = new BranchProduct(['branch_id' => $data['branch_id']]);
+        if ($refusal = $this->refusePriceChange($user, (int) $businessId, $newBranchProduct, Arr::except($data, 'selling_price'))) {
+            return response()->json(['message' => $refusal], 403);
         }
 
         $branchProduct = $this->branchProductService->createForBranch($product, (int) $data['branch_id'], $data);
@@ -665,7 +672,7 @@ class BranchProductController extends Controller
             ], 422);
         }
 
-        // Update only provided fields (selling_price is set via updateSellingPrice endpoint)
+        // Update only provided fields (a changed price needs its own permission, checked below)
         $updateData = [];
         $fillableFields = [
             'selling_price',
@@ -682,6 +689,10 @@ class BranchProductController extends Controller
             if (array_key_exists($field, $data)) {
                 $updateData[$field] = $data[$field];
             }
+        }
+
+        if ($refusal = $this->refusePriceChange($user, (int) $businessId, $branchProduct, $updateData)) {
+            return response()->json(['message' => $refusal], 403);
         }
 
         // If shelf or store quantities are updated, recalculate total stock
@@ -1056,8 +1067,19 @@ class BranchProductController extends Controller
                 continue;
             }
 
+            // The row stays the same product in the same branch
+            $changes = Arr::except($update['data'], ['branch_id', 'product_id']);
+            if ($refusal = $this->refusePriceChange($user, (int) $businessId, $branchProduct, $changes)) {
+                $failed[] = [
+                    'id' => $update['id'],
+                    'reason' => $refusal,
+                ];
+
+                continue;
+            }
+
             try {
-                $branchProduct->update($update['data']);
+                $branchProduct->update($changes);
                 $updated[] = $update['id'];
             } catch (\Exception $e) {
                 $failed[] = [
@@ -1719,7 +1741,7 @@ class BranchProductController extends Controller
      */
     public function storeUnitPrice(Request $request, int $id)
     {
-        $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
+        $branchProduct = $this->getBranchProductForRequest($request, $id, 'set branch product selling price');
         if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
@@ -1743,7 +1765,7 @@ class BranchProductController extends Controller
      */
     public function updateUnitPrice(Request $request, int $id, int $unitPriceId)
     {
-        $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
+        $branchProduct = $this->getBranchProductForRequest($request, $id, 'set branch product selling price');
         if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
@@ -1767,7 +1789,7 @@ class BranchProductController extends Controller
      */
     public function destroyUnitPrice(Request $request, int $id, int $unitPriceId)
     {
-        $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
+        $branchProduct = $this->getBranchProductForRequest($request, $id, 'set branch product selling price');
         if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
@@ -1802,7 +1824,7 @@ class BranchProductController extends Controller
      */
     public function storeQuantityTier(Request $request, int $id)
     {
-        $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
+        $branchProduct = $this->getBranchProductForRequest($request, $id, 'set branch product selling price');
         if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
@@ -1826,7 +1848,7 @@ class BranchProductController extends Controller
      */
     public function updateQuantityTier(Request $request, int $id, int $tierId)
     {
-        $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
+        $branchProduct = $this->getBranchProductForRequest($request, $id, 'set branch product selling price');
         if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }
@@ -1852,7 +1874,7 @@ class BranchProductController extends Controller
      */
     public function destroyQuantityTier(Request $request, int $id, int $tierId)
     {
-        $branchProduct = $this->getBranchProductForRequest($request, $id, 'manage branch products');
+        $branchProduct = $this->getBranchProductForRequest($request, $id, 'set branch product selling price');
         if ($branchProduct instanceof JsonResponse) {
             return $branchProduct;
         }

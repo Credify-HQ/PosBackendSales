@@ -3,16 +3,22 @@
 namespace Tests\Feature;
 
 use App\Models\Branch;
+use App\Models\BranchProduct;
 use App\Models\Business;
 use App\Models\DeviceGroup;
 use App\Models\DeviceRegistration;
+use App\Models\Product;
 use App\Models\Sale;
+use App\Models\SeedImport;
 use App\Models\User;
+use App\Services\SeedFromFileService;
 use App\Support\PermissionCatalog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -296,6 +302,62 @@ class PermissionBoundariesTest extends TestCase
 
         $this->as($storekeeper)->getJson('/api/purchase-orders')->assertOk();
         $this->as($storekeeper)->postJson('/api/purchase-orders', [])->assertForbidden();
+    }
+
+    public function test_changing_a_price_takes_the_price_permission(): void
+    {
+        $manager = $this->member('Manager');
+        $storekeeper = $this->member('Storekeeper');
+        $product = BranchProduct::factory()->create([
+            'branch_id' => $this->north->id,
+            'product_id' => Product::factory()->create(['business_id' => $this->business->id, 'base_selling_price' => 10])->id,
+            'selling_price' => 10,
+            'discount_amount' => null,
+            'discount_type' => null,
+            'shelf_quantity' => 1,
+        ]);
+        $url = "/api/branch-products/{$product->id}";
+
+        // A form sends the unchanged price back with everything else
+        $this->as($storekeeper)->putJson($url, ['selling_price' => 10, 'discount_amount' => null, 'shelf_quantity' => 4])->assertOk();
+        $this->assertEquals(4, $product->fresh()->shelf_quantity);
+
+        foreach ([['selling_price' => 1], ['selling_price' => null], ['discount_amount' => 9, 'discount_type' => 'fixed']] as $change) {
+            $this->as($storekeeper)->putJson($url, $change)->assertForbidden();
+            $this->as($storekeeper)->postJson('/api/branch-products/bulk-update', ['updates' => [['id' => $product->id, 'data' => $change]]])
+                ->assertOk()->assertJsonPath('data.failed_count', 1);
+        }
+        $this->as($storekeeper)->postJson("/api/products/{$product->product_id}/branches", ['branch_id' => $this->north->id, 'selling_price' => 1])->assertForbidden();
+        $this->as($storekeeper)->postJson("/api/products/{$product->product_id}/branches", ['branch_id' => $this->south->id, 'selling_price' => 1])->assertForbidden();
+        $this->as($storekeeper)->postJson("{$url}/quantity-tiers", ['min_quantity' => 1, 'price_per_unit' => 1])->assertForbidden();
+        $this->as($storekeeper)->postJson("{$url}/unit-prices", ['product_unit_id' => 1, 'selling_price' => 1])->assertForbidden();
+        $this->assertEquals(10, $product->fresh()->selling_price);
+        $this->assertNull($product->fresh()->discount_amount);
+
+        // Adding a product to a branch at its normal price is not a price change
+        $this->as($storekeeper)->postJson("/api/products/{$product->product_id}/branches", ['branch_id' => $this->south->id, 'selling_price' => 10])->assertOk();
+
+        $this->as($manager)->putJson($url, ['selling_price' => 12])->assertOk();
+        $this->as($manager)->postJson("{$url}/quantity-tiers", ['min_quantity' => 1, 'price_per_unit' => 9])->assertCreated();
+        $this->assertEquals(12, $product->fresh()->selling_price);
+    }
+
+    public function test_a_file_import_keeps_prices_for_someone_without_the_price_permission(): void
+    {
+        $product = Product::factory()->create(['business_id' => $this->business->id, 'barcode' => 'KEEP1']);
+        $stocked = BranchProduct::factory()->create(['branch_id' => $this->north->id, 'product_id' => $product->id, 'selling_price' => 10]);
+
+        foreach (['Storekeeper' => 10, 'Manager' => 3] as $role => $expected) {
+            $import = SeedImport::create([
+                'uuid' => (string) Str::uuid(), 'business_id' => $this->business->id, 'branch_id' => $this->north->id,
+                'user_id' => $this->member($role)->id, 'entity' => 'products', 'status' => 'pending', 'file_path' => 'x',
+                'mapping' => [], 'unique_key' => 'barcode',
+            ]);
+            $file = UploadedFile::fake()->createWithContent('seed.csv', "Code,Price\nKEEP1,3");
+            app(SeedFromFileService::class)->run($file, 'products', ['Code' => 'barcode', 'Price' => 'selling_price'], 'barcode', $this->business->id, $this->north->id, false, $import);
+
+            $this->assertEquals($expected, $stocked->fresh()->selling_price, $role);
+        }
     }
 
     public function test_permission_list_describes_each_permission_and_what_the_person_may_give(): void

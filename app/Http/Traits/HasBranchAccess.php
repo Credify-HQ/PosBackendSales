@@ -3,6 +3,7 @@
 namespace App\Http\Traits;
 
 use App\Models\Branch;
+use App\Models\BranchProduct;
 use Illuminate\Support\Collection;
 
 trait HasBranchAccess
@@ -82,6 +83,23 @@ trait HasBranchAccess
         }
 
         return false;
+    }
+
+    /**
+     * Why a user may not save these attributes on a branch product, or null when they may.
+     * Changing the price takes its own permission, on top of managing branch products.
+     *
+     * @param  mixed  $user
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function refusePriceChange($user, int $businessId, BranchProduct $branchProduct, array $attributes): ?string
+    {
+        if (! $branchProduct->wouldChangePrice($attributes)
+            || $this->userHasBranchAccess($user, $businessId, (int) $branchProduct->branch_id, 'set branch product selling price')) {
+            return null;
+        }
+
+        return 'You need the "Set branch prices" permission to change a price';
     }
 
     /**

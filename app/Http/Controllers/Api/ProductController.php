@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Services\BranchProductService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -210,6 +211,14 @@ class ProductController extends Controller
 
             if (! $this->userHasBranchAccess($user, (int) $businessId, $branchId, ['manage branch products', 'manage inventory'])) {
                 return response()->json(['message' => 'You do not have access to this branch'], 403);
+            }
+        }
+
+        if ($branchData !== null) {
+            $newBranchProduct = new BranchProduct(['branch_id' => $branchId]);
+            $refusal = $this->refusePriceChange($user, (int) $businessId, $newBranchProduct, Arr::except($branchData, 'selling_price'));
+            if ($refusal) {
+                return response()->json(['message' => $refusal], 403);
             }
         }
 
@@ -652,6 +661,21 @@ class ProductController extends Controller
             return response()->json([
                 'message' => 'You do not have access to this branch',
             ], 403);
+        }
+
+        // Compare with the price it has here now, or for a new one the price it would start at.
+        $current = BranchProduct::where('product_id', $product->id)->where('branch_id', $data['branch_id'])->first()
+            ?? (new BranchProduct)->setRawAttributes([
+                'branch_id' => $data['branch_id'],
+                'selling_price' => $product->base_selling_price,
+            ], true);
+        $price = [
+            'selling_price' => $data['selling_price'] ?? ($current->exists ? null : $product->base_selling_price),
+            'discount_amount' => $data['discount_amount'] ?? null,
+            'discount_type' => $data['discount_type'] ?? null,
+        ];
+        if ($refusal = $this->refusePriceChange($user, (int) $businessId, $current, $price)) {
+            return response()->json(['message' => $refusal], 403);
         }
 
         BranchProduct::updateOrCreate(

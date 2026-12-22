@@ -32,6 +32,9 @@ class SeedFromFileService
         'is_available',
     ];
 
+    /** Whether the import may change prices of products already in the branch. */
+    protected bool $mayChangePrices = true;
+
     /**
      * Run the seed: parse file, apply mapping, upsert entities, optionally attach to branches.
      *
@@ -58,6 +61,11 @@ class SeedFromFileService
             'failed' => 0,
             'errors' => [],
         ];
+
+        if ($import?->user) {
+            $priceBranches = $import->user->branchesWithPermission($businessId, ['set branch product selling price']);
+            $this->mayChangePrices = $priceBranches === null || $priceBranches->contains($branchId);
+        }
 
         $rows = $this->parseFile($file);
         if (empty($rows)) {
@@ -481,6 +489,9 @@ class SeedFromFileService
         }
 
         if ($bp) {
+            if (! $this->mayChangePrices) {
+                unset($data['selling_price']);
+            }
             $bp->update($data);
         } else {
             BranchProduct::create([

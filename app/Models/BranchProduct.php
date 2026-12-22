@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Quantity;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -69,6 +70,27 @@ class BranchProduct extends Model
 
     /** Fields that change the price a till charges. */
     private const PRICE_FIELDS = ['selling_price', 'discount_amount', 'discount_type'];
+
+    /**
+     * Whether saving these attributes would change what a till charges. Forms send every
+     * field back, so a price that stays the same doesn't count.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function wouldChangePrice(array $attributes): bool
+    {
+        $after = (clone $this)->fill(array_intersect_key($attributes, array_flip(self::PRICE_FIELDS)));
+
+        return $after->selling_price !== $this->selling_price || $after->branchDiscount() !== $this->branchDiscount();
+    }
+
+    /**
+     * @return array{float, string|null}|null Null when there is no discount
+     */
+    private function branchDiscount(): ?array
+    {
+        return (float) $this->discount_amount > 0 ? [(float) $this->discount_amount, $this->discount_type] : null;
+    }
 
     protected static function booted(): void
     {
@@ -258,12 +280,12 @@ class BranchProduct extends Model
             return false;
         }
 
-        $quantity = \App\Support\Quantity::normalize($quantity);
+        $quantity = Quantity::normalize($quantity);
 
         if ($operation === 'add') {
-            $this->stock_quantity = \App\Support\Quantity::normalize((float) $this->stock_quantity + $quantity);
+            $this->stock_quantity = Quantity::normalize((float) $this->stock_quantity + $quantity);
         } elseif ($operation === 'subtract') {
-            $this->stock_quantity = \App\Support\Quantity::normalize((float) $this->stock_quantity - $quantity);
+            $this->stock_quantity = Quantity::normalize((float) $this->stock_quantity - $quantity);
         } elseif ($operation === 'set') {
             $this->stock_quantity = $quantity;
         }
@@ -280,17 +302,17 @@ class BranchProduct extends Model
             return false;
         }
 
-        $quantity = \App\Support\Quantity::normalize($quantity);
+        $quantity = Quantity::normalize($quantity);
 
         if ($operation === 'add') {
-            $this->shelf_quantity = \App\Support\Quantity::normalize((float) $this->shelf_quantity + $quantity);
+            $this->shelf_quantity = Quantity::normalize((float) $this->shelf_quantity + $quantity);
         } elseif ($operation === 'subtract') {
-            $this->shelf_quantity = max(0, \App\Support\Quantity::normalize((float) $this->shelf_quantity - $quantity));
+            $this->shelf_quantity = max(0, Quantity::normalize((float) $this->shelf_quantity - $quantity));
         } elseif ($operation === 'set') {
             $this->shelf_quantity = max(0, $quantity);
         }
 
-        $this->stock_quantity = \App\Support\Quantity::normalize((float) $this->shelf_quantity + (float) $this->store_quantity);
+        $this->stock_quantity = Quantity::normalize((float) $this->shelf_quantity + (float) $this->store_quantity);
 
         return $this->save();
     }
@@ -304,17 +326,17 @@ class BranchProduct extends Model
             return false;
         }
 
-        $quantity = \App\Support\Quantity::normalize($quantity);
+        $quantity = Quantity::normalize($quantity);
 
         if ($operation === 'add') {
-            $this->store_quantity = \App\Support\Quantity::normalize((float) $this->store_quantity + $quantity);
+            $this->store_quantity = Quantity::normalize((float) $this->store_quantity + $quantity);
         } elseif ($operation === 'subtract') {
-            $this->store_quantity = max(0, \App\Support\Quantity::normalize((float) $this->store_quantity - $quantity));
+            $this->store_quantity = max(0, Quantity::normalize((float) $this->store_quantity - $quantity));
         } elseif ($operation === 'set') {
             $this->store_quantity = max(0, $quantity);
         }
 
-        $this->stock_quantity = \App\Support\Quantity::normalize((float) $this->shelf_quantity + (float) $this->store_quantity);
+        $this->stock_quantity = Quantity::normalize((float) $this->shelf_quantity + (float) $this->store_quantity);
 
         return $this->save();
     }
@@ -389,7 +411,7 @@ class BranchProduct extends Model
      */
     public function deductForSale(float $quantity): array
     {
-        $quantity = \App\Support\Quantity::normalize($quantity);
+        $quantity = Quantity::normalize($quantity);
 
         $zeroResult = [
             'stock_tracked' => false,
@@ -411,7 +433,7 @@ class BranchProduct extends Model
         $storeBefore = (float) $this->store_quantity;
         $totalAvailable = $shelfBefore + $storeBefore;
 
-        if (\App\Support\Quantity::isZero($totalAvailable) && (float) $this->stock_quantity > 0) {
+        if (Quantity::isZero($totalAvailable) && (float) $this->stock_quantity > 0) {
             $this->store_quantity = $this->stock_quantity;
             $storeBefore = (float) $this->stock_quantity;
             $totalAvailable = $storeBefore;
@@ -419,11 +441,11 @@ class BranchProduct extends Model
 
         $toDeduct = min($quantity, $totalAvailable);
         $fromShelf = min($toDeduct, $shelfBefore);
-        $fromStore = \App\Support\Quantity::normalize($toDeduct - $fromShelf);
+        $fromStore = Quantity::normalize($toDeduct - $fromShelf);
 
-        $this->shelf_quantity = max(0, \App\Support\Quantity::normalize($shelfBefore - $fromShelf));
-        $this->store_quantity = max(0, \App\Support\Quantity::normalize($storeBefore - $fromStore));
-        $this->stock_quantity = \App\Support\Quantity::normalize((float) $this->shelf_quantity + (float) $this->store_quantity);
+        $this->shelf_quantity = max(0, Quantity::normalize($shelfBefore - $fromShelf));
+        $this->store_quantity = max(0, Quantity::normalize($storeBefore - $fromStore));
+        $this->stock_quantity = Quantity::normalize((float) $this->shelf_quantity + (float) $this->store_quantity);
         $this->save();
 
         return [
