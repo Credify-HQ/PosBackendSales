@@ -43,7 +43,11 @@ class RolePermissionController extends Controller
             }
         }
 
-        $permissions = Permission::where('guard_name', 'api')->orderBy('name')->get();
+        // In the catalog's order, so related permissions sit together. Names it doesn't know go last.
+        $order = array_flip(PermissionCatalog::names());
+        $permissions = Permission::where('guard_name', 'api')->orderBy('name')->get()
+            ->sortBy(fn (Permission $permission): int => $order[$permission->name] ?? count($order))
+            ->values();
         $beyond = isset($business)
             ? $this->authority->permissionsBeyond($user, $business, $permissions->pluck('name'))
             : [];
