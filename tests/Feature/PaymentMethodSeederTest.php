@@ -21,8 +21,8 @@ class PaymentMethodSeederTest extends TestCase
 
         $methods = PaymentMethod::forBusiness($business->id)->active()->ordered()->get();
 
-        $this->assertSame(['Cash', 'Credit/Debit Card', 'Mobile Money'], $methods->pluck('name')->all());
-        $this->assertSame(['cash', 'card', 'mobile_money'], $methods->pluck('type')->all());
+        $this->assertSame(['Cash', 'Credit/Debit Card', 'Bank Transfer', 'Mobile Money'], $methods->pluck('name')->all());
+        $this->assertSame(['cash', 'card', 'bank_transfer', 'mobile_money'], $methods->pluck('type')->all());
     }
 
     public function test_leaves_a_business_with_its_own_methods_unchanged(): void

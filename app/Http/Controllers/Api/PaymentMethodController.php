@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 
 class PaymentMethodController extends Controller
 {
@@ -37,7 +38,7 @@ class PaymentMethodController extends Controller
             $query->where('is_active', $request->boolean('is_active'));
         }
 
-        $paymentMethods = $query->ordered()->get();
+        $paymentMethods = $query->with('options')->ordered()->get();
 
         return response()->json($paymentMethods);
     }
@@ -72,6 +73,10 @@ class PaymentMethodController extends Controller
             'account_details' => 'nullable|array',
             'is_active' => 'nullable|boolean',
             'sort_order' => 'nullable|integer',
+            'options' => 'sometimes|array|max:50',
+            'options.*.id' => 'nullable|integer',
+            'options.*.name' => 'required|string|max:100|distinct:ignore_case',
+            'options.*.is_active' => 'nullable|boolean',
         ]);
 
         $paymentMethod = PaymentMethod::create([
@@ -83,10 +88,11 @@ class PaymentMethodController extends Controller
             'is_active' => $validated['is_active'] ?? true,
             'sort_order' => $validated['sort_order'] ?? 0,
         ]);
+        $paymentMethod->syncOptions($validated['options'] ?? []);
 
         return response()->json([
             'message' => 'Payment method created successfully',
-            'payment_method' => $paymentMethod,
+            'payment_method' => $paymentMethod->load('options'),
         ], 201);
     }
 
@@ -113,7 +119,7 @@ class PaymentMethodController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $paymentMethod = PaymentMethod::forBusiness($businessId)->findOrFail($id);
+        $paymentMethod = PaymentMethod::forBusiness($businessId)->with('options')->findOrFail($id);
 
         return response()->json($paymentMethod);
     }
@@ -145,14 +151,21 @@ class PaymentMethodController extends Controller
             'account_details' => 'nullable|array',
             'is_active' => 'nullable|boolean',
             'sort_order' => 'nullable|integer',
+            'options' => 'sometimes|array|max:50',
+            'options.*.id' => 'nullable|integer',
+            'options.*.name' => 'required|string|max:100|distinct:ignore_case',
+            'options.*.is_active' => 'nullable|boolean',
         ]);
 
         $paymentMethod = PaymentMethod::forBusiness($businessId)->findOrFail($id);
-        $paymentMethod->update($validated);
+        $paymentMethod->update(Arr::except($validated, 'options'));
+        if (array_key_exists('options', $validated)) {
+            $paymentMethod->syncOptions($validated['options']);
+        }
 
         return response()->json([
             'message' => 'Payment method updated successfully',
-            'payment_method' => $paymentMethod,
+            'payment_method' => $paymentMethod->load('options'),
         ]);
     }
 

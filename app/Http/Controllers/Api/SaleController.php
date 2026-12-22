@@ -15,6 +15,7 @@ use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\SalesShift;
 use App\Models\User;
+use App\Rules\OptionOfPaymentMethod;
 use App\Services\InventoryBatchService;
 use App\Services\TieredPricingService;
 use App\Support\BusinessQuantityPolicy;
@@ -138,6 +139,7 @@ class SaleController extends Controller
             'items.*.tax_rate' => 'nullable|numeric|min:0|max:100',
             'payments' => 'nullable|array',
             'payments.*.payment_method_id' => 'required|exists:payment_methods,id',
+            'payments.*.payment_method_option_id' => ['nullable', new OptionOfPaymentMethod],
             'payments.*.amount' => 'required|numeric|min:0.01',
             'payments.*.reference_number' => 'nullable|string',
         ]);
@@ -405,6 +407,7 @@ class SaleController extends Controller
                         'sale_id' => $sale->id,
                         'shift_id' => $shiftId,
                         'payment_method_id' => $paymentData['payment_method_id'],
+                        'payment_method_option_id' => $paymentData['payment_method_option_id'] ?? null,
                         'amount' => $paymentData['amount'],
                         'reference_number' => $paymentData['reference_number'] ?? null,
                         'payment_date' => now(),
@@ -492,6 +495,7 @@ class SaleController extends Controller
 
         $validated = $request->validate([
             'payment_method_id' => 'required|exists:payment_methods,id',
+            'payment_method_option_id' => ['nullable', new OptionOfPaymentMethod],
             'amount' => 'required|numeric|min:0.01',
             'reference_number' => 'nullable|string',
             'notes' => 'nullable|string',
@@ -532,6 +536,7 @@ class SaleController extends Controller
                 'sale_id' => $sale->id,
                 'shift_id' => $paymentShiftId,
                 'payment_method_id' => $validated['payment_method_id'],
+                'payment_method_option_id' => $validated['payment_method_option_id'] ?? null,
                 'amount' => $validated['amount'],
                 'reference_number' => $validated['reference_number'] ?? null,
                 'payment_date' => now(),
@@ -555,7 +560,7 @@ class SaleController extends Controller
 
             return response()->json([
                 'message' => 'Payment added successfully',
-                'payment' => $payment->load('paymentMethod'),
+                'payment' => $payment->load(['paymentMethod', 'paymentMethodOption']),
                 'sale' => $sale->fresh(['payments']),
             ]);
 
@@ -587,12 +592,14 @@ class SaleController extends Controller
         $validated = $request->validate([
             'payments' => 'nullable|array',
             'payments.*.payment_method_id' => 'required|exists:payment_methods,id',
+            'payments.*.payment_method_option_id' => ['nullable', new OptionOfPaymentMethod],
             'payments.*.amount' => 'required|numeric|min:0.01',
             'payments.*.reference_number' => 'nullable|string',
             'payments.*.notes' => 'nullable|string',
             'closing_notes' => 'nullable|string',
             // Method the change is given back with when the customer paid more than the price
             'change_payment_method_id' => 'nullable|exists:payment_methods,id',
+            'change_payment_method_option_id' => ['nullable', new OptionOfPaymentMethod],
         ]);
 
         $sale = Sale::with(['items.product'])
@@ -649,6 +656,7 @@ class SaleController extends Controller
                         'sale_id' => $sale->id,
                         'shift_id' => $paymentShiftId,
                         'payment_method_id' => $paymentData['payment_method_id'],
+                        'payment_method_option_id' => $paymentData['payment_method_option_id'] ?? null,
                         'amount' => $paymentData['amount'],
                         'reference_number' => $paymentData['reference_number'] ?? null,
                         'payment_date' => now(),
@@ -682,6 +690,7 @@ class SaleController extends Controller
                     'sale_id' => $sale->id,
                     'shift_id' => $paymentShiftId,
                     'payment_method_id' => $validated['change_payment_method_id'],
+                    'payment_method_option_id' => $validated['change_payment_method_option_id'] ?? null,
                     'amount' => -$changeDue,
                     'reference_number' => $sale->sale_number,
                     'payment_date' => now(),
@@ -1027,6 +1036,7 @@ class SaleController extends Controller
 
         $validated = $request->validate([
             'payment_method_id' => 'nullable|exists:payment_methods,id',
+            'payment_method_option_id' => ['nullable', new OptionOfPaymentMethod],
             'reason' => 'nullable|string|max:500',
         ]);
 
@@ -1077,6 +1087,7 @@ class SaleController extends Controller
                     'sale_id' => $sale->id,
                     'shift_id' => $shiftId,
                     'payment_method_id' => $validated['payment_method_id'],
+                    'payment_method_option_id' => $validated['payment_method_option_id'] ?? null,
                     'amount' => -$paid,
                     'reference_number' => $sale->sale_number,
                     'payment_date' => now(),

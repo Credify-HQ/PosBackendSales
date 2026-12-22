@@ -315,6 +315,7 @@ class SalesShiftController extends Controller
                     'percentage' => $otherPercentage,
                 ],
             ],
+            'payments_by_method' => ShiftMoney::byMethod($shifts->modelKeys()),
         ];
 
         return response()->json(['data' => $summary]);
@@ -1021,7 +1022,7 @@ class SalesShiftController extends Controller
         $sales->getCollection()->transform(function ($sale) use ($shift) {
             $paymentMethods = $sale->payments->map(function ($payment) {
                 return [
-                    'method' => $payment->paymentMethod->name ?? 'Unknown',
+                    'method' => $payment->methodLabel() ?? 'Unknown',
                     'amount' => (float) $payment->amount,
                     'reference' => $payment->reference_number,
                 ];
@@ -1140,6 +1141,7 @@ class SalesShiftController extends Controller
                     'percentage' => $otherPercentage,
                 ],
             ],
+            'payments_by_method' => ShiftMoney::byMethod([$shift->id]),
             'opening_balance' => (float) ($shift->opening_balance ?? 0),
             'expected_cash' => $expectedCash,
             'actual_cash' => $actualCash,
@@ -1343,7 +1345,7 @@ class SalesShiftController extends Controller
 
         // Categorize sales by payment method
         $salesByPaymentMethod = $activeSales->map(function ($sale) {
-            $paymentMethods = $sale->payments->pluck('paymentMethod.name')->unique()->join(', ');
+            $paymentMethods = $sale->payments->map->methodLabel()->unique()->join(', ');
 
             return [
                 'id' => $sale->id,
@@ -1362,7 +1364,7 @@ class SalesShiftController extends Controller
 
         // Add voided sales
         $voidedSalesData = $voidedSales->map(function ($sale) {
-            $paymentMethods = $sale->payments->pluck('paymentMethod.name')->unique()->join(', ');
+            $paymentMethods = $sale->payments->map->methodLabel()->unique()->join(', ');
 
             return [
                 'id' => $sale->id,

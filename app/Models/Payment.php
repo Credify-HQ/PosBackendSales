@@ -14,6 +14,7 @@ class Payment extends Model
         'sale_id',
         'shift_id',
         'payment_method_id',
+        'payment_method_option_id',
         'amount',
         'reference_number',
         'payment_date',
@@ -21,6 +22,9 @@ class Payment extends Model
         'notes',
         'metadata',
     ];
+
+    /** Loaded with every payment, so wherever a method is shown its option can be too. */
+    protected $with = ['paymentMethodOption'];
 
     protected $casts = [
         'amount' => 'decimal:2',
@@ -42,6 +46,21 @@ class Payment extends Model
     public function paymentMethod(): BelongsTo
     {
         return $this->belongsTo(PaymentMethod::class);
+    }
+
+    /** Kept on old payments after the option is removed. */
+    public function paymentMethodOption(): BelongsTo
+    {
+        return $this->belongsTo(PaymentMethodOption::class)->withTrashed();
+    }
+
+    /** "Cash", or "Card · Moniepoint" when an option was used. */
+    public function methodLabel(): ?string
+    {
+        $method = $this->paymentMethod?->name;
+        $option = $this->paymentMethodOption?->name;
+
+        return $method !== null && $option !== null ? "{$method} · {$option}" : $method;
     }
 
     // Scopes

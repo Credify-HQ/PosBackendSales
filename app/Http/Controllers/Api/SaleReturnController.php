@@ -17,6 +17,7 @@ use App\Models\SaleItem;
 use App\Models\SalesShift;
 use App\Models\StockWriteoff;
 use App\Models\User;
+use App\Rules\OptionOfPaymentMethod;
 use App\Services\InventoryBatchService;
 use App\Services\TieredPricingService;
 use App\Support\BusinessQuantityPolicy;
@@ -172,6 +173,7 @@ class SaleReturnController extends Controller
             'new_items.*.quantity' => ['required', 'numeric', 'gt:0'],
             'new_items.*.description' => ['nullable', 'string', 'max:255'],
             'payment_method_id' => ['nullable', 'integer'],
+            'payment_method_option_id' => ['nullable', new OptionOfPaymentMethod],
             'reason' => ['required', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'manager_pin' => ['required', 'string', 'max:12'],
@@ -335,6 +337,7 @@ class SaleReturnController extends Controller
                         'sale_id' => $return->id,
                         'shift_id' => $shift->id,
                         'payment_method_id' => $method->id,
+                        'payment_method_option_id' => $validated['payment_method_option_id'] ?? null,
                         'amount' => $difference,
                         'reference_number' => $return->sale_number,
                         'payment_date' => now(),
@@ -726,7 +729,7 @@ class SaleReturnController extends Controller
         $money = $row['money_back'] > 0
             ? $this->naira($row['money_back']).' given back'
             : ($row['money_in'] > 0 ? 'customer paid '.$this->naira($row['money_in']).' more' : 'same price');
-        $method = $row['payment_method']['name'] ?? null;
+        $method = $row['payment_method']['label'] ?? null;
         $what = $row['kind'] === 'swap' ? 'swap' : 'return';
         $items = fn (array $lines) => collect($lines)->map(fn ($l) => $this->qty($l['quantity']).' × '.$l['name']
             .(($l['condition'] ?? 'good') === 'damaged' ? ' (damaged)' : ''))->implode(', ');
@@ -798,7 +801,7 @@ class SaleReturnController extends Controller
             ] : null,
             'cashier' => $sale->user ? ['id' => $sale->user->id, 'name' => $sale->user->name] : null,
             'payment_methods' => $sale->payments->where('status', 'completed')
-                ->map(fn (Payment $p) => $p->paymentMethod->name ?? null)->filter()->unique()->values()->all(),
+                ->map(fn (Payment $p) => $p->methodLabel())->filter()->unique()->values()->all(),
             'items' => $sale->items->map(function (SaleItem $item) use ($sale, $returned) {
                 $quantity = (float) $item->quantity;
                 $back = min($quantity, $returned[$item->id] ?? 0.0);

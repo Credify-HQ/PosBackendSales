@@ -87,7 +87,7 @@ final class ShiftMoney
         return [
             'received_on_shift' => round($received, 2),
             'received_methods' => $counted ? $onShift->map(fn (Payment $payment) => [
-                'method' => $payment->paymentMethod->name ?? 'Unknown',
+                'method' => $payment->methodLabel() ?? 'Unknown',
                 'type' => self::type($payment),
                 'amount' => (float) $payment->amount,
             ])->values()->all() : [],
@@ -418,6 +418,53 @@ final class ShiftMoney
                 'returns' => round($row['returns'], 2),
             ])->all(),
         ];
+    }
+
+    /**
+     * Money taken on the shifts by payment method, and by option (card machine, bank account)
+     * within it, biggest first. The same payments as computeMetricsFromShiftPayments(). Money
+     * taken without choosing an option is under the option name null.
+     *
+     * @param  array<int, int>  $shiftIds
+     * @return array<int, array{method_id: int, method: string, type: string, amount: float, count: int,
+     *                          options: array<int, array{option_id: ?int, name: ?string, amount: float, count: int}>}>
+     */
+    public static function byMethod(array $shiftIds): array
+    {
+        return DB::table('payments')
+            ->join('sales', 'sales.id', '=', 'payments.sale_id')
+            ->join('payment_methods', 'payment_methods.id', '=', 'payments.payment_method_id')
+            ->leftJoin('payment_method_options', 'payment_method_options.id', '=', 'payments.payment_method_option_id')
+            ->whereIn(DB::raw('COALESCE(payments.shift_id, sales.shift_id)'), $shiftIds)
+            ->where('payments.status', 'completed')
+            ->whereNull('payments.deleted_at')
+            ->whereNull('sales.deleted_at')
+            ->where('sales.status', '!=', 'cancelled')
+            ->groupBy(
+                'payment_methods.id', 'payment_methods.name', 'payment_methods.type',
+                'payment_method_options.id', 'payment_method_options.name'
+            )
+            ->selectRaw('payment_methods.id as method_id, payment_methods.name as method, payment_methods.type as type,
+                payment_method_options.id as option_id, payment_method_options.name as option_name,
+                SUM(payments.amount) as amount, COUNT(*) as payments_count')
+            ->get()
+            ->groupBy('method_id')
+            ->map(fn ($rows) => [
+                'method_id' => (int) $rows[0]->method_id,
+                'method' => $rows[0]->method,
+                'type' => $rows[0]->type,
+                'amount' => round((float) $rows->sum('amount'), 2),
+                'count' => (int) $rows->sum('payments_count'),
+                'options' => $rows->every(fn ($row) => $row->option_id === null) ? [] : $rows
+                    ->map(fn ($row) => [
+                        'option_id' => $row->option_id !== null ? (int) $row->option_id : null,
+                        'name' => $row->option_name,
+                        'amount' => round((float) $row->amount, 2),
+                        'count' => (int) $row->payments_count,
+                    ])
+                    ->sortByDesc('amount')->values()->all(),
+            ])
+            ->sortByDesc('amount')->values()->all();
     }
 
     /** "3 × KENTE GOLD, 1 × GYALE and 4 more" */

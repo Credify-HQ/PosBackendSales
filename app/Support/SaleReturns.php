@@ -186,6 +186,8 @@ final class SaleReturns
                 'id' => $payment->paymentMethod->id,
                 'name' => $payment->paymentMethod->name,
                 'type' => $payment->paymentMethod->type,
+                'option' => $payment->paymentMethodOption?->name,
+                'label' => $payment->methodLabel(),
             ] : null,
             'reason' => $meta['reason'] ?? null,
         ];

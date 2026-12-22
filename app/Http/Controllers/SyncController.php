@@ -16,6 +16,7 @@ use App\Models\DeviceRegistration;
 use App\Models\InventoryTransaction;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
+use App\Models\PaymentMethodOption;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\ProductCategory;
@@ -201,6 +202,7 @@ class SyncController extends Controller
 
         if (in_array('payment_methods', $entities)) {
             $data['payment_methods'] = PaymentMethod::where('business_id', $businessId)
+                ->with('options')
                 // ->select('id', 'business_id', 'name', 'type', 'is_active')
                 ->get();
         }
@@ -1249,12 +1251,19 @@ class SyncController extends Controller
                         }
                     }
 
+                    // An option that is not this method's is left out; the money is still recorded
+                    $optionId = $payment['payment_method_option_id'] ?? null;
+                    if (! PaymentMethodOption::belongsToMethod($optionId, $methodId)) {
+                        $optionId = null;
+                    }
+
                     $paymentDate = $payment['payment_date'] ?? $defaultPaymentDate;
 
                     Payment::create([
                         'sale_id' => $sale->id,
                         'shift_id' => $shiftId,
                         'payment_method_id' => $methodId,
+                        'payment_method_option_id' => $optionId,
                         'amount' => $amount,
                         'payment_date' => $paymentDate,
                         'reference_number' => $payment['reference_number'] ?? null,

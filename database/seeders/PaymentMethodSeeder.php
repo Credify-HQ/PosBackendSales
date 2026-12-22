@@ -23,7 +23,7 @@ class PaymentMethodSeeder extends Seeder
             $added = PaymentMethod::ensureDefaultsForBusiness($business->id);
 
             $this->command?->info($added
-                ? "{$business->name}: added Cash, Credit/Debit Card and Mobile Money."
+                ? "{$business->name}: added Cash, Credit/Debit Card, Bank Transfer and Mobile Money."
                 : "{$business->name}: already has payment methods, left as is.");
         }
     }

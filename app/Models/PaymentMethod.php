@@ -39,6 +39,38 @@ class PaymentMethod extends Model
         return $this->hasMany(Payment::class);
     }
 
+    public function options(): HasMany
+    {
+        return $this->hasMany(PaymentMethodOption::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    /**
+     * Make the method's options match the list, in its order. Options with an id are updated,
+     * new ones are added, and those left out are removed (old payments keep their name).
+     *
+     * @param  array<int, array{id?: int|string|null, name: string, is_active?: bool|null}>  $options
+     */
+    public function syncOptions(array $options): void
+    {
+        $existing = $this->options()->get()->keyBy('id');
+        $kept = [];
+        // Validated input can come with its keys out of order
+        ksort($options);
+
+        foreach (array_values($options) as $position => $row) {
+            $option = $existing->get($row['id'] ?? null) ?? $this->options()->make();
+            $option->fill([
+                'name' => trim($row['name']),
+                'is_active' => $row['is_active'] ?? true,
+                'sort_order' => $position + 1,
+            ])->save();
+            $kept[] = $option->id;
+        }
+
+        $existing->except($kept)->each->delete();
+        $this->unsetRelation('options');
+    }
+
     // Scopes
     public function scopeForBusiness($query, $businessId)
     {
@@ -69,7 +101,8 @@ class PaymentMethod extends Model
         $defaults = [
             ['name' => 'Cash', 'type' => 'cash', 'sort_order' => 1],
             ['name' => 'Credit/Debit Card', 'type' => 'card', 'sort_order' => 2],
-            ['name' => 'Mobile Money', 'type' => 'mobile_money', 'sort_order' => 3],
+            ['name' => 'Bank Transfer', 'type' => 'bank_transfer', 'sort_order' => 3],
+            ['name' => 'Mobile Money', 'type' => 'mobile_money', 'sort_order' => 4],
         ];
 
         foreach ($defaults as $method) {

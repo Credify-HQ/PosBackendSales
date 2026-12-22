@@ -200,10 +200,11 @@ class BusinessRoutesTest extends TestCase
 
         $this->getJson('/api/payment-methods?is_active=1&current_business_id='.$businessId)
             ->assertOk()
-            ->assertJsonCount(3)
+            ->assertJsonCount(4)
             ->assertJsonPath('0.name', 'Cash')
             ->assertJsonPath('1.name', 'Credit/Debit Card')
-            ->assertJsonPath('2.name', 'Mobile Money');
+            ->assertJsonPath('2.name', 'Bank Transfer')
+            ->assertJsonPath('3.name', 'Mobile Money');
     }
 
     public function test_unauthenticated_user_cannot_create_business()
