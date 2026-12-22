@@ -17,6 +17,7 @@ use App\Models\SalesShift;
 use App\Models\User;
 use App\Rules\OptionOfPaymentMethod;
 use App\Services\InventoryBatchService;
+use App\Services\StockCostService;
 use App\Services\TieredPricingService;
 use App\Support\BusinessQuantityPolicy;
 use App\Support\BusinessSettings;
@@ -38,7 +39,8 @@ class SaleController extends Controller
 
     public function __construct(
         protected InventoryBatchService $batchService,
-        protected TieredPricingService $tieredPricingService
+        protected TieredPricingService $tieredPricingService,
+        protected StockCostService $stockCost
     ) {}
 
     /**
@@ -394,6 +396,7 @@ class SaleController extends Controller
                         false
                     );
                 }
+                $this->stockCost->recordSale($item, $invTransaction);
             }
 
             // Calculate totals
@@ -784,6 +787,7 @@ class SaleController extends Controller
                             false
                         );
                     }
+                    $this->stockCost->recordSale($item, $invTransaction);
                 }
             }
 
@@ -1417,7 +1421,7 @@ class SaleController extends Controller
                     $item->quantity,
                     $adjTransaction,
                     $item->batch_id,
-                    []
+                    ['returned_unit_cost' => $item->unitCost() ?? $branchProduct->cost_price]
                 );
             }
         }

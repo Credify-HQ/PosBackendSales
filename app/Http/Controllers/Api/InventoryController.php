@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\Supplier;
 use App\Services\InventoryBatchService;
+use App\Services\StockCostService;
 use App\Support\BusinessQuantityPolicy;
 use App\Support\Quantity;
 use Illuminate\Http\Request;
@@ -22,7 +23,8 @@ class InventoryController extends Controller
     use HasBranchAccess;
 
     public function __construct(
-        protected InventoryBatchService $batchService
+        protected InventoryBatchService $batchService,
+        protected StockCostService $stockCost
     ) {}
 
     /**
@@ -374,6 +376,11 @@ class InventoryController extends Controller
                 ]);
             }
 
+            // A purchase says what the product costs now, the same as goods received do
+            if (in_array($data['type'], ['purchase', 'initial'], true) && ($data['unit_cost'] ?? 0) > 0) {
+                $branchProduct->recordReceivedCost((float) $data['unit_cost'], (float) $normalizedQuantity, (float) $quantityBefore);
+            }
+
             // Handle transfer - create corresponding transaction in related branch
             if (in_array($data['type'], ['transfer_out', 'transfer_in']) && ! empty($data['related_branch_id'])) {
                 $this->createTransferPair($transaction, $data, $user, $businessId);
@@ -688,7 +695,7 @@ class InventoryController extends Controller
             abs($data['quantity']),
             $relatedTransaction,
             null,
-            []
+            ['unit_cost' => $data['unit_cost'] ?? $this->stockCost->knownUnitCost((int) $data['product_id'], (int) $data['branch_id'])]
         );
     }
 

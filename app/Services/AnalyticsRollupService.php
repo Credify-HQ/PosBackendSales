@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\ReportingTimezone;
+use App\Support\SalesProfit;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -42,23 +43,13 @@ class AnalyticsRollupService
                 return;
             }
 
-            $costRow = DB::table('sale_items')
-                ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
-                ->leftJoin('branch_products', function ($join) {
-                    $join->on('branch_products.product_id', '=', 'sale_items.product_id')
-                        ->on('branch_products.branch_id', '=', 'sales.branch_id')
-                        ->whereNull('branch_products.deleted_at');
-                })
-                ->join('products', 'sale_items.product_id', '=', 'products.id')
-                ->whereNull('sales.deleted_at')
-                ->whereNull('products.deleted_at')
+            $costRow = SalesProfit::costLines()
                 ->where('sales.business_id', $businessId)
                 ->where('sales.branch_id', $branchId)
-                ->where('sales.status', 'completed')
                 ->whereBetween('sales.sale_date', [$fromUtc, $toUtc])
                 ->selectRaw(
                     'COALESCE(SUM(sale_items.quantity), 0) as items_sold,'.
-                    ' COALESCE(SUM(sale_items.quantity * COALESCE(branch_products.cost_price, products.base_cost_price, 0)), 0) as cost'
+                    ' COALESCE(SUM('.SalesProfit::LINE_COST.'), 0) as cost'
                 )
                 ->first();
 

@@ -8,11 +8,11 @@ use App\Models\Branch;
 use App\Models\BranchProduct;
 use App\Models\DeviceGroup;
 use App\Models\Sale;
-use App\Models\SaleItem;
 use App\Support\ReportingTimezone;
 use App\Support\SaleReturns;
 use App\Support\SalesProfit;
 use App\Support\ShiftMoney;
+use App\Support\StockValue;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Http\Request;
@@ -39,6 +39,7 @@ class AnalyticsController extends Controller
     protected function analyticsRemember(string $cacheKey, ?int $ttlSeconds, \Closure $callback): mixed
     {
         $store = Cache::store();
+        $cacheKey .= '_'.SalesProfit::cacheVersion();
         $ttl = $ttlSeconds ?? $this->analyticsCacheTtl();
 
         $hit = $store->get($cacheKey);
@@ -167,7 +168,9 @@ class AnalyticsController extends Controller
                     'end_date' => $endDate->format('Y-m-d'),
                     'days' => $startDate->diffInDays($endDate) + 1,
                 ],
-                'current' => $currentMetrics,
+                'current' => $currentMetrics + [
+                    'items_without_cost' => $this->itemsWithoutCost($businessId, $startDate, $endDate),
+                ],
             ];
 
             // Compare with previous period
@@ -388,29 +391,27 @@ class AnalyticsController extends Controller
         $cacheKey = "product_analytics_{$businessId}_{$branchId}_{$period}_{$startDate}_{$endDate}_{$limit}_{$sortBy}_{$direction}";
 
         return $this->analyticsRemember($cacheKey, null, function () use ($businessId, $branchId, $startDate, $endDate, $limit, $sortBy, $direction) {
-            $query = SaleItem::query()
-                ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
-                ->join('products', 'sale_items.product_id', '=', 'products.id')
-                ->leftJoin('branch_products', function ($join) {
-                    $join->on('branch_products.product_id', '=', 'sale_items.product_id')
-                        ->on('branch_products.branch_id', '=', 'sales.branch_id');
-                })
+            $query = SalesProfit::costLines()
                 ->where('sales.business_id', $businessId)
-                ->where('sales.status', 'completed')
                 ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($startDate, $endDate));
 
             if ($branchId) {
                 $query->where('sales.branch_id', $branchId);
             }
 
+            // What the customer paid for the line: its total less its share of a discount on the
+            // whole sale, so the products add up to the revenue on the other reports.
+            $paid = 'sale_items.total - CASE WHEN sales.discount_amount > 0 AND sales.total_amount + sales.discount_amount > 0'
+                .' THEN sales.discount_amount * 1.0 * sale_items.total / (sales.total_amount + sales.discount_amount) ELSE 0 END';
+
             $products = $query->select(
                 'sale_items.product_id',
                 'products.name as product_name',
                 'products.sku as product_sku',
                 DB::raw('SUM(sale_items.quantity) as total_quantity'),
-                DB::raw('SUM(sale_items.subtotal) as total_revenue'),
-                DB::raw('SUM(sale_items.quantity * COALESCE(branch_products.cost_price, products.base_cost_price, 0)) as total_cost'),
-                DB::raw('SUM(sale_items.subtotal - (sale_items.quantity * COALESCE(branch_products.cost_price, products.base_cost_price, 0))) as total_profit'),
+                DB::raw("SUM({$paid}) as total_revenue"),
+                DB::raw('SUM('.SalesProfit::LINE_COST.') as total_cost'),
+                DB::raw(SalesProfit::ITEMS_WITHOUT_COST.' as items_without_cost'),
                 DB::raw('COUNT(DISTINCT sales.id) as transaction_count')
             )
                 ->groupBy('sale_items.product_id', 'products.name', 'products.sku')
@@ -418,7 +419,7 @@ class AnalyticsController extends Controller
                 ->map(function ($item) {
                     $revenue = (float) $item->total_revenue;
                     $cost = (float) $item->total_cost;
-                    $profit = (float) $item->total_profit;
+                    $profit = $revenue - $cost;
                     $margin = $revenue > 0 ? ($profit / $revenue) * 100 : 0;
 
                     return [
@@ -430,6 +431,7 @@ class AnalyticsController extends Controller
                         'cost' => number_format($cost, 2, '.', ''),
                         'profit' => number_format($profit, 2, '.', ''),
                         'margin_percentage' => number_format($margin, 2, '.', ''),
+                        'cost_missing' => (int) $item->items_without_cost > 0,
                         'transaction_count' => (int) $item->transaction_count,
                     ];
                 });
@@ -458,7 +460,7 @@ class AnalyticsController extends Controller
                 return $item;
             });
 
-            $stockQuery = BranchProduct::query()
+            $stockQuery = StockValue::withBatchCosts(BranchProduct::query())
                 ->join('products', 'branch_products.product_id', '=', 'products.id')
                 ->where('products.business_id', $businessId)
                 ->whereNull('branch_products.deleted_at')
@@ -471,8 +473,9 @@ class AnalyticsController extends Controller
 
             $stockAggregates = $stockQuery->selectRaw(
                 'SUM(branch_products.stock_quantity) as total_units,
-                 SUM(branch_products.stock_quantity * branch_products.selling_price) as total_revenue,
-                 SUM(branch_products.stock_quantity * branch_products.cost_price) as total_cost'
+                 SUM(branch_products.stock_quantity * '.StockValue::UNIT_PRICE.') as total_revenue,
+                 SUM(branch_products.stock_quantity * '.StockValue::UNIT_COST.') as total_cost,
+                 SUM(CASE WHEN '.StockValue::UNIT_COST.' <= 0 THEN 1 ELSE 0 END) as without_cost'
             )->first();
 
             $stockUnits = (int) ($stockAggregates->total_units ?? 0);
@@ -480,7 +483,7 @@ class AnalyticsController extends Controller
             $stockCost = (float) ($stockAggregates->total_cost ?? 0);
             $stockProfit = $stockRevenue - $stockCost;
 
-            $stockByBranchQuery = BranchProduct::query()
+            $stockByBranchQuery = StockValue::withBatchCosts(BranchProduct::query())
                 ->join('products', 'branch_products.product_id', '=', 'products.id')
                 ->join('branches', 'branch_products.branch_id', '=', 'branches.id')
                 ->where('products.business_id', $businessId)
@@ -497,8 +500,9 @@ class AnalyticsController extends Controller
                 'branch_products.branch_id,
                  branches.name as branch_name,
                  SUM(branch_products.stock_quantity) as total_units,
-                 SUM(branch_products.stock_quantity * branch_products.selling_price) as total_revenue,
-                 SUM(branch_products.stock_quantity * branch_products.cost_price) as total_cost'
+                 SUM(branch_products.stock_quantity * '.StockValue::UNIT_PRICE.') as total_revenue,
+                 SUM(branch_products.stock_quantity * '.StockValue::UNIT_COST.') as total_cost,
+                 SUM(CASE WHEN '.StockValue::UNIT_COST.' <= 0 THEN 1 ELSE 0 END) as without_cost'
             )->groupBy('branch_products.branch_id', 'branches.name')->get();
 
             $byBranch = $stockByBranchRows->map(function ($row) {
@@ -525,6 +529,7 @@ class AnalyticsController extends Controller
                     'total_products' => $products->count(),
                     'total_revenue' => number_format($totalRevenue, 2, '.', ''),
                     'total_cost' => number_format($totalCost, 2, '.', ''),
+                    'items_without_cost' => $products->where('cost_missing', true)->count(),
                     'total_profit' => number_format($totalProfit, 2, '.', ''),
                     'average_margin' => $totalRevenue > 0
                         ? number_format(($totalProfit / $totalRevenue) * 100, 2, '.', '')
@@ -535,6 +540,7 @@ class AnalyticsController extends Controller
                     'total_stock_revenue' => number_format($stockRevenue, 2, '.', ''),
                     'total_stock_cost' => number_format($stockCost, 2, '.', ''),
                     'total_stock_profit' => number_format($stockProfit, 2, '.', ''),
+                    'items_without_cost' => (int) ($stockAggregates->without_cost ?? 0),
                     'by_branch' => $byBranch,
                 ],
                 'top_products' => $products->take($limit)->values(),
@@ -610,23 +616,11 @@ class AnalyticsController extends Controller
                 $totalRevenue = (float) ($salesAgg->revenue ?? 0);
                 $totalDiscount = (float) ($salesAgg->discount ?? 0);
 
-                $costRow = DB::table('sale_items')
-                    ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
-                    ->leftJoin('branch_products', function ($join) {
-                        $join->on('branch_products.product_id', '=', 'sale_items.product_id')
-                            ->on('branch_products.branch_id', '=', 'sales.branch_id')
-                            ->whereNull('branch_products.deleted_at');
-                    })
-                    ->join('products', 'sale_items.product_id', '=', 'products.id')
-                    ->whereNull('sales.deleted_at')
-                    ->whereNull('products.deleted_at')
+                $costRow = SalesProfit::costLines()
                     ->where('sales.business_id', $businessId)
-                    ->where('sales.status', 'completed')
                     ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
                     ->when($branchId, fn ($q) => $q->where('sales.branch_id', $branchId))
-                    ->selectRaw(
-                        'COALESCE(SUM(sale_items.quantity * COALESCE(branch_products.cost_price, products.base_cost_price, 0)), 0) as total_cost'
-                    )
+                    ->selectRaw('COALESCE(SUM('.SalesProfit::LINE_COST.'), 0) as total_cost')
                     ->first();
 
                 $totalCost = (float) ($costRow->total_cost ?? 0);
@@ -654,6 +648,7 @@ class AnalyticsController extends Controller
                 ],
                 'costs' => [
                     'cost_of_goods_sold' => number_format($totalCost, 2, '.', ''),
+                    'items_without_cost' => $this->itemsWithoutCost($businessId, $startDate, $endDate, $branchId),
                 ],
                 'profit' => [
                     'gross_profit' => number_format($grossProfit, 2, '.', ''),
@@ -960,6 +955,17 @@ class AnalyticsController extends Controller
 
     // Helper Methods
 
+    /** How many products sold in the period have no known cost, so profit counts them as free. */
+    private function itemsWithoutCost($businessId, $startDate, $endDate, $branchId = null): int
+    {
+        return (int) SalesProfit::costLines()
+            ->where('sales.business_id', $businessId)
+            ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
+            ->when($branchId, fn ($q) => $q->where('sales.branch_id', $branchId))
+            ->selectRaw(SalesProfit::ITEMS_WITHOUT_COST.' as items')
+            ->value('items');
+    }
+
     private function calculatePeriodMetrics($businessId, $startDate, $endDate, $branchId = null): array
     {
         return config('analytics.use_rollups')
@@ -1014,23 +1020,11 @@ class AnalyticsController extends Controller
         $transactionCount = (int) ($salesAgg->txn_count ?? 0);
         $revenue = (float) ($salesAgg->revenue ?? 0);
 
-        $costRow = DB::table('sale_items')
-            ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
-            ->leftJoin('branch_products', function ($join) {
-                $join->on('branch_products.product_id', '=', 'sale_items.product_id')
-                    ->on('branch_products.branch_id', '=', 'sales.branch_id')
-                    ->whereNull('branch_products.deleted_at');
-            })
-            ->join('products', 'sale_items.product_id', '=', 'products.id')
-            ->whereNull('sales.deleted_at')
-            ->whereNull('products.deleted_at')
+        $costRow = SalesProfit::costLines()
             ->where('sales.business_id', $businessId)
-            ->where('sales.status', 'completed')
             ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
             ->when($branchId, fn ($q) => $q->where('sales.branch_id', $branchId))
-            ->selectRaw(
-                'COALESCE(SUM(sale_items.quantity * COALESCE(branch_products.cost_price, products.base_cost_price, 0)), 0) as total_cost'
-            )
+            ->selectRaw('COALESCE(SUM('.SalesProfit::LINE_COST.'), 0) as total_cost')
             ->first();
 
         $cost = (float) ($costRow->total_cost ?? 0);
@@ -1123,25 +1117,12 @@ class AnalyticsController extends Controller
             ->get()
             ->keyBy('branch_id');
 
-        $costRows = DB::table('sale_items')
-            ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
-            ->leftJoin('branch_products', function ($join) {
-                $join->on('branch_products.product_id', '=', 'sale_items.product_id')
-                    ->on('branch_products.branch_id', '=', 'sales.branch_id')
-                    ->whereNull('branch_products.deleted_at');
-            })
-            ->join('products', 'sale_items.product_id', '=', 'products.id')
-            ->whereNull('sales.deleted_at')
-            ->whereNull('products.deleted_at')
+        $costRows = SalesProfit::costLines()
             ->where('sales.business_id', $businessId)
-            ->where('sales.status', 'completed')
             ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
             ->when($permittedBranches !== null && $permittedBranches->isNotEmpty(), fn ($q) => $q->whereIn('sales.branch_id', $permittedBranches))
             ->groupBy('sales.branch_id')
-            ->selectRaw(
-                'sales.branch_id as branch_id,'.
-                ' COALESCE(SUM(sale_items.quantity * COALESCE(branch_products.cost_price, products.base_cost_price, 0)), 0) as total_cost'
-            )
+            ->selectRaw('sales.branch_id as branch_id, COALESCE(SUM('.SalesProfit::LINE_COST.'), 0) as total_cost')
             ->get()
             ->keyBy('branch_id');
 

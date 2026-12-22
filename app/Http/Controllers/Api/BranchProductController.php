@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\BranchProductService;
 use App\Services\TieredPricingService;
 use App\Support\BusinessQuantityPolicy;
+use App\Support\StockValue;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -972,17 +973,18 @@ class BranchProductController extends Controller
             ->whereColumn('stock_quantity', '<=', 'reorder_point')
             ->count();
 
-        $totalInventoryValue = BranchProduct::where('branch_id', $branchId)
-            ->get()
-            ->sum(function ($bp) {
-                return $bp->getEffectiveCostPrice() * $bp->stock_quantity;
-            });
-
-        $totalRetailValue = BranchProduct::where('branch_id', $branchId)
-            ->get()
-            ->sum(function ($bp) {
-                return $bp->getEffectiveSellingPrice() * $bp->stock_quantity;
-            });
+        $value = StockValue::withBatchCosts(BranchProduct::query())
+            ->join('products', 'branch_products.product_id', '=', 'products.id')
+            ->where('branch_products.branch_id', $branchId)
+            ->selectRaw(
+                'COALESCE(SUM(branch_products.stock_quantity * '.StockValue::UNIT_COST.'), 0) as cost,'.
+                ' COALESCE(SUM(branch_products.stock_quantity * '.StockValue::UNIT_PRICE.'), 0) as retail,'.
+                ' SUM(CASE WHEN branch_products.stock_quantity > 0 AND '.StockValue::UNIT_COST.' <= 0 THEN 1 ELSE 0 END) as without_cost'
+            )
+            ->toBase()
+            ->first();
+        $totalInventoryValue = (float) $value->cost;
+        $totalRetailValue = (float) $value->retail;
 
         return response()->json([
             'data' => [
@@ -999,6 +1001,7 @@ class BranchProductController extends Controller
                     'total_inventory_value' => round($totalInventoryValue, 2),
                     'total_retail_value' => round($totalRetailValue, 2),
                     'potential_profit' => round($totalRetailValue - $totalInventoryValue, 2),
+                    'items_without_cost' => (int) $value->without_cost,
                 ],
             ],
         ]);

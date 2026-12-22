@@ -28,6 +28,7 @@ use App\Models\SalesShift;
 use App\Models\SyncSession;
 use App\Services\GoodsReceivingService;
 use App\Services\InventoryBatchService;
+use App\Services\StockCostService;
 use App\Services\TieredPricingService;
 use App\Services\TillPairingService;
 use App\Support\BusinessQuantityPolicy;
@@ -57,7 +58,8 @@ class SyncController extends Controller
 
     public function __construct(
         protected InventoryBatchService $batchService,
-        protected TieredPricingService $tieredPricingService
+        protected TieredPricingService $tieredPricingService,
+        protected StockCostService $stockCost
     ) {}
 
     /**
@@ -1206,6 +1208,7 @@ class SyncController extends Controller
                                 false
                             );
                         }
+                        $this->stockCost->recordSale($saleItem, $invTransaction);
                     }
                 }
 

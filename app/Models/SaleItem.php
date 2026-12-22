@@ -22,8 +22,12 @@ class SaleItem extends Model
         'tax_amount',
         'subtotal',
         'total',
+        'cost_total',
         'metadata',
     ];
+
+    /** Cashiers read sales, so what the stock cost is only shown through the reports. */
+    protected $hidden = ['cost_total'];
 
     protected $casts = [
         'quantity' => 'decimal:2',
@@ -34,6 +38,7 @@ class SaleItem extends Model
         'tax_amount' => 'decimal:2',
         'subtotal' => 'decimal:2',
         'total' => 'decimal:2',
+        'cost_total' => 'decimal:2',
         'metadata' => 'array',
     ];
 
@@ -54,6 +59,17 @@ class SaleItem extends Model
     }
 
     // Helper methods
+
+    /** What one unit on this line cost, or null when it was not recorded. */
+    public function unitCost(): ?float
+    {
+        $quantity = (float) $this->quantity;
+
+        return $this->cost_total === null || $quantity == 0.0
+            ? null
+            : round((float) $this->cost_total / $quantity, 2);
+    }
+
     public function calculateTotals(): void
     {
         // Calculate subtotal

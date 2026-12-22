@@ -324,17 +324,7 @@ class GoodsReceivingService
         }
 
         if ($unitCost !== null) {
-            // Phase 3 costing: moving average
-            $oldQty = max(0, $quantityBefore);
-            $oldAvg = (float) ($branchProduct->avg_cost_price ?? $branchProduct->cost_price ?? 0);
-            $newQty = $oldQty + $qtyAccepted;
-            $newAvg = $newQty > 0 ? (($oldQty * $oldAvg) + ($qtyAccepted * $unitCost)) / $newQty : $unitCost;
-
-            $branchProduct->update([
-                'cost_price' => $unitCost, // still keep "latest cost" for convenience
-                'last_received_cost' => $unitCost,
-                'avg_cost_price' => $newAvg,
-            ]);
+            $branchProduct->recordReceivedCost($unitCost, $qtyAccepted, $quantityBefore);
 
             if ($grn->supplier_id) {
                 $sp = SupplierProductPrice::firstOrNew([

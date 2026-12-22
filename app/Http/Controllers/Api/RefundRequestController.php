@@ -278,7 +278,7 @@ class RefundRequestController extends Controller
             $quantity,
             $adjTransaction,
             $saleItem->batch_id ?? null,
-            []
+            ['returned_unit_cost' => $saleItem->unitCost() ?? $branchProduct->cost_price]
         );
     }
 

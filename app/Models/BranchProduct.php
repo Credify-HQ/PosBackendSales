@@ -134,6 +134,26 @@ class BranchProduct extends Model
     }
 
     /**
+     * Take over the cost of stock just received: the latest cost and the moving average.
+     *
+     * @param  float  $quantityBefore  Stock at the branch before this receipt
+     */
+    public function recordReceivedCost(float $unitCost, float $quantity, float $quantityBefore): void
+    {
+        $oldQuantity = max(0, $quantityBefore);
+        $oldAverage = (float) ($this->avg_cost_price ?? $this->cost_price ?? 0);
+        $newQuantity = $oldQuantity + $quantity;
+
+        $this->update([
+            'cost_price' => $unitCost, // still keep "latest cost" for convenience
+            'last_received_cost' => $unitCost,
+            'avg_cost_price' => $newQuantity > 0
+                ? (($oldQuantity * $oldAverage) + ($quantity * $unitCost)) / $newQuantity
+                : $unitCost,
+        ]);
+    }
+
+    /**
      * Get the effective cost price (branch-specific or base)
      */
     public function getEffectiveCostPrice(): float

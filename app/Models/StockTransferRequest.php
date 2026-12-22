@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\InventoryBatchService;
+use App\Services\StockCostService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -453,7 +454,7 @@ class StockTransferRequest extends Model
                 $quantity,
                 $transferInTransaction,
                 null,
-                []
+                ['unit_cost' => $this->transferOutRequest->sentUnitCost()]
             );
 
             $this->updateWithVersionCheck([
@@ -473,6 +474,20 @@ class StockTransferRequest extends Model
 
             return true;
         });
+    }
+
+    /**
+     * What one unit cost the sending branch, so the stock keeps its cost at the receiving branch.
+     * Call on the out-request.
+     */
+    private function sentUnitCost(): ?float
+    {
+        $sent = InventoryTransaction::query()
+            ->where('stock_transfer_request_id', $this->id)
+            ->where('type', InventoryTransaction::TYPE_TRANSFER_OUT)
+            ->first();
+
+        return $sent ? app(StockCostService::class)->unitCostOf($sent) : null;
     }
 
     /**
@@ -540,7 +555,7 @@ class StockTransferRequest extends Model
                 $quantity,
                 $reversalTransaction,
                 null,
-                []
+                ['returned_unit_cost' => $outRequest->sentUnitCost()]
             );
 
             $this->updateWithVersionCheck([

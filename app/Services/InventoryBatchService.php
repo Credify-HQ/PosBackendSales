@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\InventoryTransaction;
 use App\Models\Product;
 use App\Models\ProductBatch;
+use App\Support\Quantity;
 use Illuminate\Support\Str;
 
 class InventoryBatchService
@@ -25,9 +26,9 @@ class InventoryBatchService
         array $context = [],
         bool $failOnInsufficientBatches = true
     ): void {
-        $quantity = \App\Support\Quantity::normalize($quantity);
+        $quantity = Quantity::normalize($quantity);
 
-        if (! \App\Support\Quantity::isPositive($quantity)) {
+        if (! Quantity::isPositive($quantity)) {
             return;
         }
 
@@ -89,6 +90,10 @@ class InventoryBatchService
     /**
      * Add stock-in to a batch: create a new batch or add to an existing active batch. Sets transaction.batch_id.
      *
+     * Stock with a unit_cost only joins a batch that cost the same, so each batch keeps one true
+     * cost. Stock coming back (returns, cancelled sales) passes returned_unit_cost instead: it may
+     * join any batch, and the cost is used only when a new batch has to be made.
+     *
      * @param  array<string, mixed>  $batchAttributes  Optional: batch_number, lot_number, expiry_date, unit_cost, etc.
      */
     public function addStockIn(
@@ -100,9 +105,9 @@ class InventoryBatchService
         ?int $existingBatchId = null,
         array $batchAttributes = []
     ): ?ProductBatch {
-        $quantity = \App\Support\Quantity::normalize($quantity);
+        $quantity = Quantity::normalize($quantity);
 
-        if (! \App\Support\Quantity::isPositive($quantity)) {
+        if (! Quantity::isPositive($quantity)) {
             return null;
         }
 
@@ -129,11 +134,13 @@ class InventoryBatchService
                 'manufacturing_date' => $batchAttributes['manufacturing_date'] ?? null,
                 'expiry_date' => $batchAttributes['expiry_date'] ?? null,
             ]);
+            $unitCost = (float) ($batchAttributes['unit_cost'] ?? 0);
 
             $batch = ProductBatch::where('product_id', $productId)
                 ->where('branch_id', $branchId)
                 ->where('status', 'active')
                 ->where('current_quantity', '>', 0)
+                ->when($unitCost > 0, fn ($query) => $query->where('unit_cost', $unitCost))
                 ->when($dates !== [], function ($query) use ($dates) {
                     foreach (['manufacturing_date', 'expiry_date'] as $field) {
                         isset($dates[$field])
@@ -158,7 +165,7 @@ class InventoryBatchService
                     'expiry_date' => $batchAttributes['expiry_date'] ?? null,
                     'received_quantity' => $quantity,
                     'current_quantity' => $quantity,
-                    'unit_cost' => $batchAttributes['unit_cost'] ?? null,
+                    'unit_cost' => $batchAttributes['unit_cost'] ?? $batchAttributes['returned_unit_cost'] ?? null,
                     'supplier_name' => $batchAttributes['supplier_name'] ?? null,
                     'supplier_reference' => $batchAttributes['supplier_reference'] ?? null,
                     'inventory_transaction_id' => $transaction->id,

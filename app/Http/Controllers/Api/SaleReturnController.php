@@ -20,6 +20,7 @@ use App\Models\User;
 use App\Rules\OptionOfPaymentMethod;
 use App\Services\InventoryBatchService;
 use App\Services\StaffPinService;
+use App\Services\StockCostService;
 use App\Services\TieredPricingService;
 use App\Support\BusinessQuantityPolicy;
 use App\Support\PinAttempts;
@@ -48,6 +49,7 @@ class SaleReturnController extends Controller
     public function __construct(
         protected TieredPricingService $pricing,
         protected InventoryBatchService $batchService,
+        protected StockCostService $stockCost,
     ) {}
 
     /**
@@ -582,6 +584,10 @@ class SaleReturnController extends Controller
             'tax_amount' => 0,
             'subtotal' => -$line['value'],
             'total' => -$line['value'],
+            // Takes off exactly what the sale counted for these units
+            'cost_total' => $item->cost_total !== null && (float) $item->quantity > 0
+                ? -round((float) $item->cost_total * $quantity / (float) $item->quantity, 2)
+                : null,
             'metadata' => [
                 'returned_sale_item_id' => $item->id,
                 'condition' => $line['condition'],
@@ -650,7 +656,7 @@ class SaleReturnController extends Controller
             $quantity,
             $transaction,
             $item->batch_id,
-            []
+            ['returned_unit_cost' => $item->unitCost() ?? $branchProduct->cost_price]
         );
     }
 
@@ -718,6 +724,7 @@ class SaleReturnController extends Controller
             ['reference_number' => $return->sale_number, 'notes' => "Swap: {$return->sale_number}"],
             false
         );
+        $this->stockCost->recordSale($item, $transaction);
     }
 
     private function recordManagerActivity(Sale $return, User $manager, string $role, User $cashier): void

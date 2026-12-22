@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SalesShift;
 use App\Support\ReportingTimezone;
+use App\Support\SalesProfit;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -39,9 +40,10 @@ class DashboardController extends Controller
 
         // v2: revenue must not be summed across sale_items join (that double-counts total_amount).
         // v3: periods follow sales.sale_date in the business timezone.
+        // v5: cost of the stock sold, and how many products sold have none.
         // v4: figures cover only the branches the user may see, so the key carries them.
         $analyticsBranches = $this->getPermittedBranches($user, $businessId, 'view analytics');
-        $cacheKey = "dashboard_summary_v4_{$businessId}_{$user->id}_".($analyticsBranches->sort()->implode('-') ?: 'all');
+        $cacheKey = 'dashboard_summary_v5_'.SalesProfit::cacheVersion()."_{$businessId}_{$user->id}_".($analyticsBranches->sort()->implode('-') ?: 'all');
         $cached = Cache::get($cacheKey);
 
         $visibleBranches = $this->getPermittedBranches($user, $businessId);
@@ -136,7 +138,15 @@ class DashboardController extends Controller
                     'end_date' => $endDate->format('Y-m-d'),
                     'days' => $days,
                 ],
-                'current' => $current,
+                'current' => [
+                    ...$current,
+                    'items_without_cost' => (int) SalesProfit::costLines()
+                        ->where('sales.business_id', $businessId)
+                        ->when($analyticsBranches->isNotEmpty(), fn ($q) => $q->whereIn('sales.branch_id', $analyticsBranches))
+                        ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
+                        ->selectRaw(SalesProfit::ITEMS_WITHOUT_COST.' as items')
+                        ->value('items'),
+                ],
                 'previous' => $previous,
                 'comparison' => $comparison,
             ];
@@ -189,23 +199,17 @@ class DashboardController extends Controller
             ->where('s.business_id', $businessId)
             ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
             ->where('s.status', 'completed')
+            ->whereNull('s.deleted_at')
             ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
             ->selectRaw('COALESCE(SUM(s.total_amount),0) as revenue')
             ->selectRaw('COALESCE(COUNT(s.id),0) as transaction_count')
             ->first();
 
-        $costRow = DB::table('sales as s')
-            ->join('sale_items as si', 'si.sale_id', '=', 's.id')
-            ->leftJoin('branch_products as bp', function ($join) {
-                $join->on('bp.product_id', '=', 'si.product_id')
-                    ->on('bp.branch_id', '=', 's.branch_id');
-            })
-            ->leftJoin('products as p', 'p.id', '=', 'si.product_id')
-            ->where('s.business_id', $businessId)
-            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
-            ->where('s.status', 'completed')
-            ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
-            ->selectRaw('COALESCE(SUM(si.quantity * COALESCE(bp.cost_price, p.base_cost_price, 0)),0) as cost')
+        $costRow = SalesProfit::costLines()
+            ->where('sales.business_id', $businessId)
+            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('sales.branch_id', $branches))
+            ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($startDate, $endDate))
+            ->selectRaw('COALESCE(SUM('.SalesProfit::LINE_COST.'), 0) as cost')
             ->first();
 
         $revenue = (float) ($totals->revenue ?? 0);
@@ -233,25 +237,19 @@ class DashboardController extends Controller
             ->where('s.business_id', $businessId)
             ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
             ->where('s.status', 'completed')
+            ->whereNull('s.deleted_at')
             ->where('s.created_at', '>', $since->copy()->utc()->format('Y-m-d H:i:s'))
             ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($periodStart, $endDate))
             ->selectRaw('COALESCE(SUM(s.total_amount),0) as revenue')
             ->selectRaw('COALESCE(COUNT(s.id),0) as transaction_count')
             ->first();
 
-        $costRow = DB::table('sales as s')
-            ->join('sale_items as si', 'si.sale_id', '=', 's.id')
-            ->leftJoin('branch_products as bp', function ($join) {
-                $join->on('bp.product_id', '=', 'si.product_id')
-                    ->on('bp.branch_id', '=', 's.branch_id');
-            })
-            ->leftJoin('products as p', 'p.id', '=', 'si.product_id')
-            ->where('s.business_id', $businessId)
-            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('s.branch_id', $branches))
-            ->where('s.status', 'completed')
-            ->where('s.created_at', '>', $since->copy()->utc()->format('Y-m-d H:i:s'))
-            ->whereBetween('s.sale_date', ReportingTimezone::utcBounds($periodStart, $endDate))
-            ->selectRaw('COALESCE(SUM(si.quantity * COALESCE(bp.cost_price, p.base_cost_price, 0)),0) as cost')
+        $costRow = SalesProfit::costLines()
+            ->where('sales.business_id', $businessId)
+            ->when($branches->isNotEmpty(), fn ($q) => $q->whereIn('sales.branch_id', $branches))
+            ->where('sales.created_at', '>', $since->copy()->utc()->format('Y-m-d H:i:s'))
+            ->whereBetween('sales.sale_date', ReportingTimezone::utcBounds($periodStart, $endDate))
+            ->selectRaw('COALESCE(SUM('.SalesProfit::LINE_COST.'), 0) as cost')
             ->first();
 
         return [
